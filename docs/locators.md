@@ -459,3 +459,18 @@ public class Main {
 - **Usage**: Start the Object Model search with the syntax `//Window/Pane/ObjectModel:Pane`. The virtual DOM stops at the next element in the XPath.
 
 Back to the README.
+
+
+## Using Relative Steps
+
+A locator sent to an element is searched from that element. Two steps help you describe the search from the element you already have, and they work in every locator.
+
+| Step | Meaning | Example |
+| --- | --- | --- |
+| `.` | The element itself. A lone `.` returns the element with the same id. | `./Text[@Name='Total']` |
+| `..` | The parent element. The top of the tree has no parent, so the lookup answers 404. | `../Button[@Name='Save']` |
+
+Steps combine like any other part of an XPath, for example `./../Text`, `Text/..` or `.//Button`. A locator made only of `.` steps needs an element to start from. Sent at session level, it answers 400 for a single element and returns no matches for several elements.
+
+Use `.` to read a value from the current item of a loop. In a G4 loop that runs over a list, a rule such as `RegisterParameter` can set `OnElement` to `./Text` and `OnAttribute` to `Name`, so each iteration reads the name of the text inside its own item.
+

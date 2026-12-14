@@ -4,6 +4,20 @@ All notable changes to the UI Automation (UIA) Driver Server are listed here. Th
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each version heading matches a GitHub release tag
 without its `v` prefix.
 
+## Unreleased
+
+### Added
+
+- A locator can use the relative steps `.` and `..` when it is sent to an element (`/element/{id}/element` and
+  `/element/{id}/elements`). `.` keeps the element, so `./Text` is the same search as `Text`, and `..` moves to the
+  parent element. Both steps work anywhere in a locator, for example `./../Text` or `Text/..`.
+
+### Fixed
+
+- A locator that started with `.` or `./`, such as `./Text[@Name='Total']`, always answered 404 because the step had no
+  condition to search with. Plugins that read a value from the current element of a loop therefore never found the
+  element.
+
 ## 2026.11.27.47
 
 ### Changed
