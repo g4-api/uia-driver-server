@@ -43,8 +43,10 @@ namespace Uia.DriverServer.Domain
 
         );
 
+        // Splits a locator at every step separator, including a separator that precedes a "." or ".." relative step,
+        // while leaving separators inside predicates untouched.
         private static readonly Regex LocatorSeparatorExpression = new(
-            pattern: @"\/(?=\w+|\*)(?![^\[]*\])",
+            pattern: @"\/(?=\w+|\*|\.{1,2}(?:\/|$))(?![^\[]*\])",
             options: RegexOptions.CultureInvariant,
             matchTimeout: TimeSpan.FromSeconds(30)
         );
@@ -66,6 +68,15 @@ namespace Uia.DriverServer.Domain
             options: RegexOptions.CultureInvariant,
             matchTimeout: TimeSpan.FromSeconds(30)
         );
+
+        // Names the locator step that keeps the element resolved so far, so "./Text" resolves below the context element.
+        private const string CurrentSegment = ".";
+
+        // Names the locator step that moves to the parent of the element resolved so far.
+        private const string ParentSegment = "..";
+
+        // Selects the attributed strategy that resolves the parent step, because the step has no word to key on.
+        private const string ParentSegmentKey = "ParentElement";
 
         #endregion
 
@@ -112,16 +123,31 @@ namespace Uia.DriverServer.Domain
                 return (StatusCodes.Status400BadRequest, default);
             }
 
-            // Select the caller-intended root once so every segment is resolved from the preceding result.
-            var rootElement = GetSearchRoot(uiaSession, uiaElement, isFromDesktop);
-            var outputElement = new UiaElementModel
+            // Reject a locator made only of current-element steps when no cached element supplies the context,
+            // because there is no element to return and the caller sent an unusable request.
+            var isContextElement = !isFromDesktop && uiaElement?.UIAutomationElement != null;
+            var isOnlyCurrentSteps = hierarchy.All(segment => segment.Equals(CurrentSegment));
+            if (isOnlyCurrentSteps && !isContextElement)
             {
-                UIAutomationElement = rootElement
-            };
+                return (StatusCodes.Status400BadRequest, default);
+            }
+
+            // Select the caller-intended root once so every segment is resolved from the preceding result. The cached
+            // element starts the traversal so a lone current-element step returns it with its own identifier.
+            var rootElement = GetSearchRoot(uiaSession, uiaElement, isFromDesktop);
+            var outputElement = isContextElement
+                ? uiaElement
+                : new UiaElementModel { UIAutomationElement = rootElement };
 
             // Traverse each segment in order so repeated selectors apply their position under the resolved parent.
             foreach (var pathSegment in hierarchy)
             {
+                // Keep the element resolved so far for a current-element step so "./Text" searches below it.
+                if (pathSegment.Equals(CurrentSegment))
+                {
+                    continue;
+                }
+
                 outputElement = FindElementBySegment(
                     session: new CUIAutomation8(),
                     rootElement: outputElement.UIAutomationElement,
@@ -196,10 +222,25 @@ namespace Uia.DriverServer.Domain
                 return ocrElements;
             }
 
+            // Return no matches for a locator made only of current-element steps when no cached element supplies the
+            // context, because there is no element to return.
+            var isContextElement = !isFromDesktop && uiaElement?.UIAutomationElement != null;
+            var isOnlyCurrentSteps = hierarchy.All(segment => segment.Equals(CurrentSegment));
+            if (isOnlyCurrentSteps && !isContextElement)
+            {
+                return [];
+            }
+
             // Resolve every ancestor segment before evaluating all matches for the final selector.
             var outputElement = GetSearchRoot(uiaSession, uiaElement, isFromDesktop);
             foreach (var pathSegment in hierarchy.Take(count: hierarchy.Length - 1))
             {
+                // Keep the element resolved so far for a current-element step so "./Text" searches below it.
+                if (pathSegment.Equals(CurrentSegment))
+                {
+                    continue;
+                }
+
                 outputElement = FindElementBySegment(
                     session: new CUIAutomation8(),
                     rootElement: outputElement,
@@ -212,8 +253,32 @@ namespace Uia.DriverServer.Domain
                 }
             }
 
-            // Convert the terminal selector into the exact condition and scope used to determine positional rank.
+            // Resolve a terminal current-element or parent step to the single element it names, because neither
+            // step has a condition to search with.
             var lastPathSegment = hierarchy[^1];
+            var isRelativeStep = lastPathSegment.Equals(CurrentSegment) || lastPathSegment.Equals(ParentSegment);
+            if (isRelativeStep)
+            {
+                // Return the cached context element itself when every step keeps the current element.
+                var selfElement = isOnlyCurrentSteps ? uiaElement : default;
+                var relativeElement = FindRelativeElement(
+                    selfElement,
+                    currentElement: outputElement,
+                    lastPathSegment
+                );
+                if (relativeElement?.UIAutomationElement == default)
+                {
+                    return [];
+                }
+
+                // Publish the element to the session cache so later element commands can address it.
+                relativeElement.Id ??= Guid.NewGuid().ToString();
+                uiaSession.Elements[relativeElement.Id] = relativeElement;
+
+                return [relativeElement];
+            }
+
+            // Convert the terminal selector into the exact condition and scope used to determine positional rank.
             var scope = lastPathSegment.StartsWith(value: '/')
                 ? TreeScope.TreeScope_Descendants
                 : TreeScope.TreeScope_Children;
@@ -394,6 +459,18 @@ namespace Uia.DriverServer.Domain
 #endif
         }
 
+        // Resolves a ".." step into the parent of the element that bounds the lookup, without mutating session state.
+        // The raw view is walked, the same view FindFirst and FindAll search, so a parent is always an element a
+        // locator can reach. The top of the tree has no parent, which produces the established null result.
+        [UiaSegmentType(type: ParentSegmentKey)]
+        private static UiaElementModel FindElementByParent(SegmentDataModel segmentData)
+        {
+            // Read the parent through the raw tree walker, which returns null when the element is the tree root.
+            var parent = segmentData.Session.RawViewWalker.GetParentElement(segmentData.RootElement);
+
+            return parent?.ConvertToElement();
+        }
+
         // Dispatches one locator segment to its attributed strategy while keeping handler discovery centralized.
         // The method remains instance-bound so derived repositories retain their attributed strategy set.
         private UiaElementModel FindElementBySegment(
@@ -411,8 +488,11 @@ namespace Uia.DriverServer.Domain
                     comparer: StringComparer.OrdinalIgnoreCase
                 );
 
-            // Select the attributed strategy key, falling back to standard UIA for unqualified XPath segments.
-            var segmentKey = SegmentKeyExpression.Match(input: pathSegment).Value;
+            // Select the attributed strategy key, using the parent strategy for a ".." step because it has no word to
+            // match, and falling back to standard UIA for unqualified XPath segments.
+            var segmentKey = pathSegment.Equals(ParentSegment)
+                ? ParentSegmentKey
+                : SegmentKeyExpression.Match(input: pathSegment).Value;
             var isKnownSegment = segmentMethods.TryGetValue(key: segmentKey, value: out var method);
             var segmentMethod = isKnownSegment ? method : segmentMethods["Uia"];
 
@@ -488,6 +568,29 @@ namespace Uia.DriverServer.Domain
 #else
             return [];
 #endif
+        }
+
+        // Resolves the terminal current-element or parent step of a multiple-element lookup into one element.
+        // A cached context element is returned as is so it keeps its identifier; every other result is a new model.
+        // The helper is compute-only and returns null when the parent does not exist, which the caller reports as no match.
+        private UiaElementModel FindRelativeElement(
+            UiaElementModel selfElement,
+            IUIAutomationElement currentElement,
+            string pathSegment
+        )
+        {
+            // Route a parent step through its attributed strategy so both lookups share one parent resolution.
+            if (pathSegment.Equals(ParentSegment))
+            {
+                return FindElementBySegment(
+                    session: new CUIAutomation8(),
+                    rootElement: currentElement,
+                    pathSegment
+                );
+            }
+
+            // Return the cached context element when present, otherwise wrap the element reached by earlier steps.
+            return selfElement ?? currentElement.ConvertToElement();
         }
 
         // Parses a locator into ordered segments while preserving slashes inside quoted predicate values.
