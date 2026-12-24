@@ -64,5 +64,10 @@ namespace Uia.DriverServer.Models
         /// The working directory for the application.
         /// </summary>
         public const string WorkingDirectory = "workingDirectory";
+
+        /// <summary>
+        /// The XPath engine that resolves the locators of the session.
+        /// </summary>
+        public const string XpathEngine = "xpathEngine";
     }
 }

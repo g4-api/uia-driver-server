@@ -8,6 +8,62 @@ Besides the usual XPath and CSS selector strategies, the server understands thre
 | [Coords](#using-the-coords-locator) | `coords(x,y)` | You need a fixed point on the screen. |
 | [Object Model](#using-the-object-model-locator) | `//Window/Pane/ObjectModel:Pane` | You need full XPath over a small part of the element tree. |
 
+## XPath Engines
+
+The server resolves XPath locators with one of two engines. Each session uses one engine for all its locators.
+
+| Engine | What it does | Status |
+| --- | --- | --- |
+| `Legacy` | Converts each locator step to one UI Automation condition. It supports control types, attribute tests with `and` and `or`, positions and the special locators on this page. | Deprecated. It is the default in this release. |
+| `Xpath3` | Evaluates the complete locator as XPath 3.1 with the [Uia.Xpath](https://github.com/g4-api/uia-xpath) library. | It becomes the default in the next release. |
+
+The OCR and Coords locators work the same way on both engines. The Object Model locator also works on both, but `Xpath3` needs it less, because every locator already has full XPath.
+
+### Select the Engine
+
+Set the `xpathEngine` option of a session, or change the server default. See [Choose the XPath engine](uia-options.md#choose-the-xpath-engine) for the order in which the server reads them.
+
+```json
+{
+    "capabilities": {
+        "alwaysMatch": {
+            "uia:options": {
+                "xpathEngine": "Xpath3"
+            }
+        }
+    }
+}
+```
+
+### What Xpath3 Adds
+
+| Locator | Result |
+| --- | --- |
+| `//Button[contains(@Name, 'Save')]` | Buttons whose name contains the text |
+| `//Button[starts-with(@AutomationId, 'save')]` | Buttons whose id starts with the text |
+| `(//Button)[last()]` | The last button of the whole search |
+| `//Edit[@AutomationId='input1']/../Button[2]` | The second button next to an edit box |
+| `//Group[Button[@Name='Save']]/Edit` | Edit boxes of every group that holds a **Save** button |
+| `/Desktop/Window[@Name='A']/Edit \| /Desktop/Window[@Name='B']/Edit` | Edit boxes of two windows |
+
+A leading `/Desktop` starts at the desktop on both engines. See the [Uia.Xpath reference](https://github.com/g4-api/uia-xpath/blob/main/docs/xpath-reference.md) for the full syntax and the property names.
+
+### What Changes for Existing Locators
+
+Test your flows on `Xpath3` before it becomes the default. Most locators return the same element on both engines. The following locators do not.
+
+| Locator | `Legacy` | `Xpath3` |
+| --- | --- | --- |
+| `//Button[2]` | The second button of the whole search | The second button under each parent. Use `(//Button)[2]` for the old result. |
+| `//Button[@Name='Save'][2]` | The second **Save** button of the whole search | The second **Save** button under each parent. Use `(//Button[@Name='Save'])[2]` for the old result. |
+| `//Group/Button`, all matches | Buttons of the first group only | Buttons of every group |
+| `//Button[@Name="Save"]` | Ignores a value in double quotes and returns every button | Buttons named **Save** |
+| `//Button[contains(@Name, 'Save')]` | Ignores the function and returns every button | Buttons whose name contains the text |
+| `//Button[@Name='Save']/..`, all matches | The parent of the first match | The parent of every match |
+| A locator that is not valid XPath, such as `//Button[` | Often still returns an element | Answers 404 `no such element` and names the cause after `Reason:` |
+
+A lookup for all matches from `/Desktop` takes about 0.1 seconds longer on `Xpath3`, because it checks every top-level window.
+
 
 ## Using the OCR Locator
 
@@ -470,7 +526,6 @@ A locator sent to an element is searched from that element. Two steps help you d
 | `.` | The element itself. A lone `.` returns the element with the same id. | `./Text[@Name='Total']` |
 | `..` | The parent element. The top of the tree has no parent, so the lookup answers 404. | `../Button[@Name='Save']` |
 
-Steps combine like any other part of an XPath, for example `./../Text`, `Text/..` or `.//Button`. A locator made only of `.` steps needs an element to start from. Sent at session level, it answers 400 for a single element and returns no matches for several elements.
+Steps combine like any other part of an XPath, for example `./../Text`, `Text/..` or `.//Button`. A locator made only of `.` steps needs an element to start from. Sent at session level, it answers 400 for a single element on `Legacy` and 404 with a cause on `Xpath3`, and returns no matches for several elements on both.
 
 Use `.` to read a value from the current item of a loop. In a G4 loop that runs over a list, a rule such as `RegisterParameter` can set `OnElement` to `./Text` and `OnAttribute` to `Name`, so each iteration reads the name of the text inside its own item.
-
