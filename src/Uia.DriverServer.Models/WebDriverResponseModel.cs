@@ -58,17 +58,64 @@ namespace Uia.DriverServer.Models
         /// <returns>A <see cref="WebDriverResponseModel"/> representing the error response.</returns>
         public static WebDriverResponseModel NewElementNotFoundResponse(LocationStrategyModel locationStrategy, string session)
         {
-            // Create the error model indicating that the element was not found
+            // Report a plain miss, which has no cause beyond the locator itself.
+            return NewElementNotFoundResponse(locationStrategy, session, reason: string.Empty);
+        }
+
+        /// <summary>
+        /// Creates a new WebDriver response model indicating that an element was not found, with the cause.
+        /// </summary>
+        /// <param name="locationStrategy">The location strategy used to find the element.</param>
+        /// <param name="session">The session identifier.</param>
+        /// <param name="reason">Why the lookup failed, such as an XPath syntax error. Empty for a plain miss.</param>
+        /// <returns>A <see cref="WebDriverResponseModel"/> representing the error response.</returns>
+        public static WebDriverResponseModel NewElementNotFoundResponse(
+            LocationStrategyModel locationStrategy,
+            string session,
+            string reason
+        )
+        {
+            // Keep the established message first, because clients and people search for that text.
+            var selector = $"{{\"method\": \"{locationStrategy.Using}\", \"selector\":\"{locationStrategy.Value}\"}}";
+            var message = $"Unable to locate element: {selector}";
+
+            // Append the cause only when the engine reported one, so a plain miss keeps its exact wording.
+            if (!string.IsNullOrEmpty(value: reason))
+            {
+                message = $"{message}. Reason: {reason}";
+            }
+
             var error = new WebDriverErrorModel
             {
                 Error = "no such element",
-                Message = $"Unable to locate element: {{\"method\": \"{locationStrategy.Using}\", \"selector\":\"{locationStrategy.Value}\"}}"
+                Message = message
             };
 
             // Create the response model containing the error and the session ID
             return new WebDriverResponseModel
             {
                 Session = session,
+                Value = error
+            };
+        }
+
+        /// <summary>
+        /// Creates a new WebDriver response model for a request with a value the server cannot accept.
+        /// </summary>
+        /// <param name="message">What is wrong with the value and which values are accepted.</param>
+        /// <returns>A <see cref="WebDriverResponseModel"/> representing the error response.</returns>
+        public static WebDriverResponseModel NewInvalidArgumentResponse(string message)
+        {
+            // Use the W3C error code for a malformed command argument.
+            var error = new WebDriverErrorModel
+            {
+                Error = "invalid argument",
+                Message = message
+            };
+
+            // No session exists yet when a new-session request is rejected, so the response names none.
+            return new WebDriverResponseModel
+            {
                 Value = error
             };
         }

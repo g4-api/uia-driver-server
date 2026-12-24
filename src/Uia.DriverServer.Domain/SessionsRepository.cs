@@ -190,6 +190,22 @@ namespace Uia.DriverServer.Domain
                 ? JsonSerializer.Deserialize<UiaOptionsModel>($"{optionsOut}", s_jsonOptions)
                 : new UiaOptionsModel();
 
+            // Reject an unknown XPath engine before any process starts, so a typing error never opens a session
+            // that silently runs on another engine.
+            var isEngineRequested = !string.IsNullOrEmpty(value: options.XpathEngine);
+            var engine = XpathEngines.FindEngine(name: options.XpathEngine);
+            if (isEngineRequested && engine == null)
+            {
+                var message = $"The XPath engine '{options.XpathEngine}' is not supported. " +
+                    $"Use '{XpathEngines.Legacy}' or '{XpathEngines.Xpath3}'.";
+                _logger?.LogError("Failed to create session. {Message}", message);
+
+                return (StatusCodes.Status400BadRequest, WebDriverResponseModel.NewInvalidArgumentResponse(message));
+            }
+
+            // Store the engine under its canonical name so every later comparison reads one spelling.
+            options.XpathEngine = engine;
+
             // Check if the capabilities contain an application key and if it has a non-empty value
             var isApp = !string.IsNullOrEmpty(options.App);
             var isDesktop = !isApp;

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 
 using System;
 using System.Collections.Generic;
@@ -23,10 +24,17 @@ namespace Uia.DriverServer.Domain
     /// <remarks>
     /// Locator resolution is compute-only until a successful result is assigned an identifier and stored in the
     /// caller-owned session model. Missing sessions, invalid hierarchies, and unresolved elements retain the
-    /// repository's existing status-code and empty-result contracts.
+    /// repository's existing status-code and empty-result contracts. Each session resolves its XPath locators with
+    /// the engine named by its <c>xpathEngine</c> option, or with the server default when it names none.
     /// </remarks>
     /// <param name="sessions">The caller-owned session registry used for lookup and element-cache mutation.</param>
-    public class ElementsRepository(IDictionary<string, UiaSessionResponseModel> sessions) : IElementsRepository
+    /// <param name="settings">The server-wide XPath settings applied to sessions that choose no engine.</param>
+    /// <param name="logger">The logger that records why a lookup was rejected. Null disables the records.</param>
+    public class ElementsRepository(
+        IDictionary<string, UiaSessionResponseModel> sessions,
+        XpathSettingsModel settings,
+        ILogger<ElementsRepository> logger
+    ) : IElementsRepository
     {
         #region *** Constants    ***
 
@@ -78,12 +86,38 @@ namespace Uia.DriverServer.Domain
         // Selects the attributed strategy that resolves the parent step, because the step has no word to key on.
         private const string ParentSegmentKey = "ParentElement";
 
+        // Names the segment strategies that never reach an XPath engine: a screen point and text read from the screen.
+        private static readonly string[] ScreenSegmentKeys = ["Coords", "Ocr"];
+
         #endregion
 
         #region *** Fields       ***
 
+        // Records why the XPath engine rejected a lookup. Null when the repository was created without a logger.
+        private readonly ILogger<ElementsRepository> _logger = logger;
+
         // Retains the caller-owned session registry so successful lookups can update the matching element cache.
         private readonly IDictionary<string, UiaSessionResponseModel> _sessions = sessions;
+
+        // Supplies the engine of every session that sends no engine of its own.
+        private readonly XpathSettingsModel _settings = settings ?? new XpathSettingsModel();
+
+        #endregion
+
+        #region *** Constructors ***
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="ElementsRepository"/> class with the default XPath settings.
+        /// </summary>
+        /// <param name="sessions">The caller-owned session registry used for lookup and element-cache mutation.</param>
+        public ElementsRepository(IDictionary<string, UiaSessionResponseModel> sessions)
+            : this(
+                sessions,
+                settings: new XpathSettingsModel(),
+                logger: null
+            )
+        {
+        }
 
         #endregion
 
@@ -104,11 +138,32 @@ namespace Uia.DriverServer.Domain
             string element,
             LocationStrategyModel locationStrategy)
         {
+            // Drop the cause for callers that only need the status and the element.
+            var (status, elementModel, _) = ResolveElement(session, element, locationStrategy);
+
+            return (status, elementModel);
+        }
+
+        /// <inheritdoc />
+        public IEnumerable<UiaElementModel> FindElements(
+            string session,
+            LocationStrategyModel locationStrategy)
+        {
+            // Route application-root lookups through the complete overload with no cached element context.
+            return FindElements(session, element: string.Empty, locationStrategy);
+        }
+
+        /// <inheritdoc />
+        public IEnumerable<UiaElementModel> FindElements(
+            string session,
+            string element,
+            LocationStrategyModel locationStrategy)
+        {
             // Resolve the requested session before allocating UI Automation state or mutating its element cache.
             var isSession = _sessions.TryGetValue(key: session, value: out var uiaSession);
             if (!isSession)
             {
-                return (StatusCodes.Status404NotFound, default);
+                return [];
             }
 
             // Preserve the application root unless the caller supplied a valid cached element context.
@@ -116,6 +171,125 @@ namespace Uia.DriverServer.Domain
                 ? GetElementBySession(sessions: _sessions, session, element)
                 : default;
 
+            // Resolve with the engine the session selected.
+            return TestXpath3(uiaSession, locationStrategy)
+                ? FindElementsByXpath3(uiaSession, uiaElement, locationStrategy)
+                : FindElementsByLegacy(uiaSession, uiaElement, locationStrategy);
+        }
+
+        /// <inheritdoc />
+        public UiaElementModel GetElement(string session, string element)
+        {
+            // Read the existing session cache without mutating ownership or allocating a replacement model.
+            return GetElementBySession(sessions: _sessions, session, element);
+        }
+
+        /// <inheritdoc />
+        public (int StatusCode, string Value) GetElementAttribute(string session, string element, string name)
+        {
+            // Resolve the cached element before reading provider-backed attributes.
+            var elementModel = GetElementBySession(sessions: _sessions, session, element);
+            if (elementModel == null)
+            {
+                return (StatusCodes.Status404NotFound, string.Empty);
+            }
+
+            // Normalize an absent attribute to the driver's successful empty-string response contract.
+            var attribute = elementModel.GetAttribute(name);
+
+            return string.IsNullOrEmpty(value: attribute)
+                ? (StatusCodes.Status200OK, string.Empty)
+                : (StatusCodes.Status200OK, attribute);
+        }
+
+        /// <inheritdoc />
+        public (int StatusCode, string Text) GetElementText(string session, string element)
+        {
+            // Resolve the cached element before reading provider-backed text.
+            var elementModel = GetElementBySession(sessions: _sessions, session, element);
+            if (elementModel == null)
+            {
+                return (StatusCodes.Status404NotFound, string.Empty);
+            }
+
+            // Normalize absent text to the driver's successful empty-string response contract.
+            var value = elementModel.GetText();
+
+            return string.IsNullOrEmpty(value)
+                ? (StatusCodes.Status200OK, string.Empty)
+                : (StatusCodes.Status200OK, value);
+        }
+
+        /// <inheritdoc />
+        public (int Status, UiaElementModel ElementModel, string Reason) ResolveElement(
+            string session,
+            string element,
+            LocationStrategyModel locationStrategy
+        )
+        {
+            // Resolve the requested session before allocating UI Automation state or mutating its element cache.
+            var isSession = _sessions.TryGetValue(key: session, value: out var uiaSession);
+            if (!isSession)
+            {
+                return (StatusCodes.Status404NotFound, default, string.Empty);
+            }
+
+            // Preserve the application root unless the caller supplied a valid cached element context.
+            var uiaElement = !string.IsNullOrEmpty(value: element)
+                ? GetElementBySession(sessions: _sessions, session, element)
+                : default;
+
+            // Resolve with the engine the session selected.
+            if (TestXpath3(uiaSession, locationStrategy))
+            {
+                return FindElementByXpath3(uiaSession, uiaElement, locationStrategy);
+            }
+
+            // The original engine reports no cause, so its result carries an empty one.
+            var result = FindElementByLegacy(uiaSession, uiaElement, locationStrategy);
+
+            return (result.Status, result.ElementModel, string.Empty);
+        }
+
+#pragma warning disable IDE0051 // Segment handlers are discovered through UiaSegmentTypeAttribute reflection.
+        // Resolves a coordinate segment into a point-backed element without reading or mutating session state.
+        // Invalid coordinate payloads retain the existing parsing exception behavior for the caller to surface.
+        [UiaSegmentType(type: "Coords")]
+        private static UiaElementModel FindElementByCoordinates(SegmentDataModel segmentData)
+        {
+            // Parse the coordinate payload into the two integer values consumed by point-based driver commands.
+            var segment = CoordinateExpression.Match(input: segmentData.PathSegment).Value;
+            var coordinates = segment.Split(separator: ',').Select(selector: int.Parse).ToArray();
+            var point = new PointModel
+            {
+                X = coordinates[0],
+                Y = coordinates[1]
+            };
+
+            // Assign an identifier before creating the XML representation returned through the element model.
+            var identifier = Guid.NewGuid().ToString();
+            var xml = "<PointElement " +
+                $"X=\"{point.X}\" " +
+                $"Y=\"{point.Y}\" " +
+                $"Id=\"{identifier}\" />";
+
+            // Return compute-only coordinate state; the public repository operation owns any later cache mutation.
+            return new UiaElementModel
+            {
+                ClickablePoint = point,
+                Id = identifier,
+                Node = XDocument.Parse(text: xml).Root
+            };
+        }
+
+        // Resolves one element with the original engine, one locator step at a time.
+        // A successful result is published to the session element cache; every failure leaves the session unchanged.
+        private (int Status, UiaElementModel ElementModel) FindElementByLegacy(
+            UiaSessionResponseModel uiaSession,
+            UiaElementModel uiaElement,
+            LocationStrategyModel locationStrategy
+        )
+        {
             // Parse the complete locator before traversal so malformed or empty hierarchies fail as a bad request.
             var (isFromDesktop, hierarchy) = FormatLocatorHierarchy(locationStrategy);
             if (hierarchy.Length == 0)
@@ -173,231 +347,6 @@ namespace Uia.DriverServer.Domain
             uiaSession.Elements[outputElement.Id] = outputElement;
 
             return (StatusCodes.Status200OK, outputElement);
-        }
-
-        /// <inheritdoc />
-        public IEnumerable<UiaElementModel> FindElements(
-            string session,
-            LocationStrategyModel locationStrategy)
-        {
-            // Route application-root lookups through the complete overload with no cached element context.
-            return FindElements(session, element: string.Empty, locationStrategy);
-        }
-
-        /// <inheritdoc />
-        public IEnumerable<UiaElementModel> FindElements(
-            string session,
-            string element,
-            LocationStrategyModel locationStrategy)
-        {
-            // Resolve the requested session before allocating UI Automation state or mutating its element cache.
-            var isSession = _sessions.TryGetValue(key: session, value: out var uiaSession);
-            if (!isSession)
-            {
-                return [];
-            }
-
-            // Preserve the application root unless the caller supplied a valid cached element context.
-            var uiaElement = !string.IsNullOrEmpty(value: element)
-                ? GetElementBySession(sessions: _sessions, session, element)
-                : default;
-
-            // Parse the complete locator before traversal so malformed or empty hierarchies return no matches.
-            var (isFromDesktop, hierarchy) = FormatLocatorHierarchy(locationStrategy);
-            if (hierarchy.Length == 0)
-            {
-                return [];
-            }
-
-            // Resolve an OCR locator against the screen instead of the UIA tree, publishing every occurrence to the
-            // session-owned cache so later element commands can address each one.
-            if (OcrLocator.TestLocator(locator: hierarchy[^1]))
-            {
-                var ocrElements = FindElementsByOcr(pathSegment: hierarchy[^1]);
-                foreach (var ocrElement in ocrElements)
-                {
-                    uiaSession.Elements[ocrElement.Id] = ocrElement;
-                }
-
-                return ocrElements;
-            }
-
-            // Return no matches for a locator made only of current-element steps when no cached element supplies the
-            // context, because there is no element to return.
-            var isContextElement = !isFromDesktop && uiaElement?.UIAutomationElement != null;
-            var isOnlyCurrentSteps = hierarchy.All(segment => segment.Equals(CurrentSegment));
-            if (isOnlyCurrentSteps && !isContextElement)
-            {
-                return [];
-            }
-
-            // Resolve every ancestor segment before evaluating all matches for the final selector.
-            var outputElement = GetSearchRoot(uiaSession, uiaElement, isFromDesktop);
-            foreach (var pathSegment in hierarchy.Take(count: hierarchy.Length - 1))
-            {
-                // Keep the element resolved so far for a current-element step so "./Text" searches below it.
-                if (pathSegment.Equals(CurrentSegment))
-                {
-                    continue;
-                }
-
-                outputElement = FindElementBySegment(
-                    session: new CUIAutomation8(),
-                    rootElement: outputElement,
-                    pathSegment
-                )?.UIAutomationElement;
-
-                if (outputElement == default)
-                {
-                    return [];
-                }
-            }
-
-            // Resolve a terminal current-element or parent step to the single element it names, because neither
-            // step has a condition to search with.
-            var lastPathSegment = hierarchy[^1];
-            var isRelativeStep = lastPathSegment.Equals(CurrentSegment) || lastPathSegment.Equals(ParentSegment);
-            if (isRelativeStep)
-            {
-                // Return the cached context element itself when every step keeps the current element.
-                var selfElement = isOnlyCurrentSteps ? uiaElement : default;
-                var relativeElement = FindRelativeElement(
-                    selfElement,
-                    currentElement: outputElement,
-                    lastPathSegment
-                );
-                if (relativeElement?.UIAutomationElement == default)
-                {
-                    return [];
-                }
-
-                // Publish the element to the session cache so later element commands can address it.
-                relativeElement.Id ??= Guid.NewGuid().ToString();
-                uiaSession.Elements[relativeElement.Id] = relativeElement;
-
-                return [relativeElement];
-            }
-
-            // Convert the terminal selector into the exact condition and scope used to determine positional rank.
-            var scope = lastPathSegment.StartsWith(value: '/')
-                ? TreeScope.TreeScope_Descendants
-                : TreeScope.TreeScope_Children;
-            var condition = XpathParser.ConvertToCondition(xpath: lastPathSegment);
-
-            if (condition == null)
-            {
-                return [];
-            }
-
-            // Materialize all exact-condition matches before applying the optional 1-based terminal position.
-            var elements = outputElement.FindAll(scope, condition);
-            if (elements == null || elements.Length == 0)
-            {
-                return [];
-            }
-
-            // Reject an invalid position without coercing zero or an out-of-range value to the first match.
-            var position = XpathPosition.GetSelection(
-                pathSegment: lastPathSegment,
-                matchCount: elements.Length
-            );
-
-            if (position.HasPosition && position.Index < 0)
-            {
-                return [];
-            }
-
-            // Bound enumeration to the selected match when a position is present, or retain every match otherwise.
-            var outputElements = new List<UiaElementModel>();
-            var startIndex = position.HasPosition ? position.Index : 0;
-            var endIndex = position.HasPosition ? position.Index + 1 : elements.Length;
-
-            for (var index = startIndex; index < endIndex; index++)
-            {
-                // Convert and identify each returned element before publishing it to session-owned state.
-                var elementModel = elements.GetElement(index).ConvertToElement();
-                elementModel.Id ??= Guid.NewGuid().ToString();
-
-                // Keep the session cache and returned collection synchronized for every observable result.
-                uiaSession.Elements[elementModel.Id] = elementModel;
-                outputElements.Add(item: elementModel);
-            }
-
-            return outputElements;
-        }
-
-        /// <inheritdoc />
-        public UiaElementModel GetElement(string session, string element)
-        {
-            // Read the existing session cache without mutating ownership or allocating a replacement model.
-            return GetElementBySession(sessions: _sessions, session, element);
-        }
-
-        /// <inheritdoc />
-        public (int StatusCode, string Value) GetElementAttribute(string session, string element, string name)
-        {
-            // Resolve the cached element before reading provider-backed attributes.
-            var elementModel = GetElementBySession(sessions: _sessions, session, element);
-            if (elementModel == null)
-            {
-                return (StatusCodes.Status404NotFound, string.Empty);
-            }
-
-            // Normalize an absent attribute to the driver's successful empty-string response contract.
-            var attribute = elementModel.GetAttribute(name);
-
-            return string.IsNullOrEmpty(value: attribute)
-                ? (StatusCodes.Status200OK, string.Empty)
-                : (StatusCodes.Status200OK, attribute);
-        }
-
-        /// <inheritdoc />
-        public (int StatusCode, string Text) GetElementText(string session, string element)
-        {
-            // Resolve the cached element before reading provider-backed text.
-            var elementModel = GetElementBySession(sessions: _sessions, session, element);
-            if (elementModel == null)
-            {
-                return (StatusCodes.Status404NotFound, string.Empty);
-            }
-
-            // Normalize absent text to the driver's successful empty-string response contract.
-            var value = elementModel.GetText();
-
-            return string.IsNullOrEmpty(value)
-                ? (StatusCodes.Status200OK, string.Empty)
-                : (StatusCodes.Status200OK, value);
-        }
-
-#pragma warning disable IDE0051 // Segment handlers are discovered through UiaSegmentTypeAttribute reflection.
-        // Resolves a coordinate segment into a point-backed element without reading or mutating session state.
-        // Invalid coordinate payloads retain the existing parsing exception behavior for the caller to surface.
-        [UiaSegmentType(type: "Coords")]
-        private static UiaElementModel FindElementByCoordinates(SegmentDataModel segmentData)
-        {
-            // Parse the coordinate payload into the two integer values consumed by point-based driver commands.
-            var segment = CoordinateExpression.Match(input: segmentData.PathSegment).Value;
-            var coordinates = segment.Split(separator: ',').Select(selector: int.Parse).ToArray();
-            var point = new PointModel
-            {
-                X = coordinates[0],
-                Y = coordinates[1]
-            };
-
-            // Assign an identifier before creating the XML representation returned through the element model.
-            var identifier = Guid.NewGuid().ToString();
-            var xml = "<PointElement " +
-                $"X=\"{point.X}\" " +
-                $"Y=\"{point.Y}\" " +
-                $"Id=\"{identifier}\" />";
-
-            // Return compute-only coordinate state; the public repository operation owns any later cache mutation.
-            return new UiaElementModel
-            {
-                ClickablePoint = point,
-                Id = identifier,
-                Node = XDocument.Parse(text: xml).Root
-            };
         }
 
         // Resolves an object-model XPath through a temporary XML projection, then maps its runtime ID back to UIA.
@@ -558,6 +507,179 @@ namespace Uia.DriverServer.Domain
 
 #pragma warning restore IDE0051
 
+        // Resolves one element with the Uia.Xpath engine and publishes a match to the session element cache.
+        // A rejected lookup is recorded with its cause and returned as not found, leaving the session unchanged.
+        private (int Status, UiaElementModel ElementModel, string Reason) FindElementByXpath3(
+            UiaSessionResponseModel uiaSession,
+            UiaElementModel uiaElement,
+            LocationStrategyModel locationStrategy
+        )
+        {
+            // Evaluate the complete locator in one call; the engine applies every step and position itself.
+            var (status, elementModel, reason) = Xpath3Engine.FindElement(
+                session: uiaSession,
+                contextElement: uiaElement,
+                xpath: locationStrategy.Value
+            );
+
+            // Record the cause on the server as well, because the response is often swallowed by a retry loop.
+            if (!string.IsNullOrEmpty(value: reason))
+            {
+                _logger?.LogWarning(
+                    message: "The locator {Locator} was rejected in session {Session}: {Reason}",
+                    locationStrategy.Value,
+                    uiaSession.SessionId,
+                    reason
+                );
+            }
+
+            // Leave the session untouched when nothing matched.
+            if (elementModel == null)
+            {
+                return (status, default, reason);
+            }
+
+            // Assign a stable session key before exposing the resolved element through subsequent driver commands.
+            elementModel.Id ??= Guid.NewGuid().ToString();
+
+            // Publish the successful result to the session-owned cache so later element-relative commands can reuse it.
+            uiaSession.Elements[elementModel.Id] = elementModel;
+
+            return (status, elementModel, reason);
+        }
+
+        // Resolves every match of the final locator step with the original engine.
+        // Each result is published to the session element cache; a locator without matches leaves it unchanged.
+        private IEnumerable<UiaElementModel> FindElementsByLegacy(
+            UiaSessionResponseModel uiaSession,
+            UiaElementModel uiaElement,
+            LocationStrategyModel locationStrategy
+        )
+        {
+            // Parse the complete locator before traversal so malformed or empty hierarchies return no matches.
+            var (isFromDesktop, hierarchy) = FormatLocatorHierarchy(locationStrategy);
+            if (hierarchy.Length == 0)
+            {
+                return [];
+            }
+
+            // Resolve an OCR locator against the screen instead of the UIA tree, publishing every occurrence to the
+            // session-owned cache so later element commands can address each one.
+            if (OcrLocator.TestLocator(locator: hierarchy[^1]))
+            {
+                var ocrElements = FindElementsByOcr(pathSegment: hierarchy[^1]);
+                foreach (var ocrElement in ocrElements)
+                {
+                    uiaSession.Elements[ocrElement.Id] = ocrElement;
+                }
+
+                return ocrElements;
+            }
+
+            // Return no matches for a locator made only of current-element steps when no cached element supplies the
+            // context, because there is no element to return.
+            var isContextElement = !isFromDesktop && uiaElement?.UIAutomationElement != null;
+            var isOnlyCurrentSteps = hierarchy.All(segment => segment.Equals(CurrentSegment));
+            if (isOnlyCurrentSteps && !isContextElement)
+            {
+                return [];
+            }
+
+            // Resolve every ancestor segment before evaluating all matches for the final selector.
+            var outputElement = GetSearchRoot(uiaSession, uiaElement, isFromDesktop);
+            foreach (var pathSegment in hierarchy.Take(count: hierarchy.Length - 1))
+            {
+                // Keep the element resolved so far for a current-element step so "./Text" searches below it.
+                if (pathSegment.Equals(CurrentSegment))
+                {
+                    continue;
+                }
+
+                outputElement = FindElementBySegment(
+                    session: new CUIAutomation8(),
+                    rootElement: outputElement,
+                    pathSegment
+                )?.UIAutomationElement;
+
+                if (outputElement == default)
+                {
+                    return [];
+                }
+            }
+
+            // Resolve a terminal current-element or parent step to the single element it names, because neither
+            // step has a condition to search with.
+            var lastPathSegment = hierarchy[^1];
+            var isRelativeStep = lastPathSegment.Equals(CurrentSegment) || lastPathSegment.Equals(ParentSegment);
+            if (isRelativeStep)
+            {
+                // Return the cached context element itself when every step keeps the current element.
+                var selfElement = isOnlyCurrentSteps ? uiaElement : default;
+                var relativeElement = FindRelativeElement(
+                    selfElement,
+                    currentElement: outputElement,
+                    lastPathSegment
+                );
+                if (relativeElement?.UIAutomationElement == default)
+                {
+                    return [];
+                }
+
+                // Publish the element to the session cache so later element commands can address it.
+                relativeElement.Id ??= Guid.NewGuid().ToString();
+                uiaSession.Elements[relativeElement.Id] = relativeElement;
+
+                return [relativeElement];
+            }
+
+            // Convert the terminal selector into the exact condition and scope used to determine positional rank.
+            var scope = lastPathSegment.StartsWith(value: '/')
+                ? TreeScope.TreeScope_Descendants
+                : TreeScope.TreeScope_Children;
+            var condition = XpathParser.ConvertToCondition(xpath: lastPathSegment);
+
+            if (condition == null)
+            {
+                return [];
+            }
+
+            // Materialize all exact-condition matches before applying the optional 1-based terminal position.
+            var elements = outputElement.FindAll(scope, condition);
+            if (elements == null || elements.Length == 0)
+            {
+                return [];
+            }
+
+            // Reject an invalid position without coercing zero or an out-of-range value to the first match.
+            var position = XpathPosition.GetSelection(
+                pathSegment: lastPathSegment,
+                matchCount: elements.Length
+            );
+
+            if (position.HasPosition && position.Index < 0)
+            {
+                return [];
+            }
+
+            // Bound enumeration to the selected match when a position is present, or retain every match otherwise.
+            var outputElements = new List<UiaElementModel>();
+            var startIndex = position.HasPosition ? position.Index : 0;
+            var endIndex = position.HasPosition ? position.Index + 1 : elements.Length;
+
+            for (var index = startIndex; index < endIndex; index++)
+            {
+                // Convert and identify each returned element before publishing it to session-owned state.
+                var elementModel = elements.GetElement(index).ConvertToElement();
+                elementModel.Id ??= Guid.NewGuid().ToString();
+
+                // Keep the session cache and returned collection synchronized for every observable result.
+                uiaSession.Elements[elementModel.Id] = elementModel;
+                outputElements.Add(item: elementModel);
+            }
+
+            return outputElements;
+        }
+
         // Resolves every screen occurrence of an OCR locator through the optional image-recognition repository.
         // The helper is compute-only; the public operation owns publishing the results to the session cache.
         // Builds without the OCR engine return no elements, matching their not-found result for a single element.
@@ -568,6 +690,44 @@ namespace Uia.DriverServer.Domain
 #else
             return [];
 #endif
+        }
+
+        // Resolves every match with the Uia.Xpath engine and publishes each one to the session element cache.
+        // A rejected lookup is recorded with its cause and returns no elements, leaving the session unchanged.
+        private List<UiaElementModel> FindElementsByXpath3(
+            UiaSessionResponseModel uiaSession,
+            UiaElementModel uiaElement,
+            LocationStrategyModel locationStrategy
+        )
+        {
+            // Evaluate the complete locator in one call; the engine applies every step and position itself.
+            var (elements, reason) = Xpath3Engine.FindElements(
+                session: uiaSession,
+                contextElement: uiaElement,
+                xpath: locationStrategy.Value
+            );
+
+            // Record the cause on the server, because an empty list alone does not tell a miss from a bad locator.
+            if (!string.IsNullOrEmpty(value: reason))
+            {
+                _logger?.LogWarning(
+                    message: "The locator {Locator} was rejected in session {Session}: {Reason}",
+                    locationStrategy.Value,
+                    uiaSession.SessionId,
+                    reason
+                );
+            }
+
+            // Identify every match before publishing it, so the cache and the returned list stay synchronized.
+            var outputElements = new List<UiaElementModel>();
+            foreach (var elementModel in elements)
+            {
+                elementModel.Id ??= Guid.NewGuid().ToString();
+                uiaSession.Elements[elementModel.Id] = elementModel;
+                outputElements.Add(item: elementModel);
+            }
+
+            return outputElements;
         }
 
         // Resolves the terminal current-element or parent step of a multiple-element lookup into one element.
@@ -712,6 +872,33 @@ namespace Uia.DriverServer.Domain
             return hasCachedRoot
                 ? uiaElement.UIAutomationElement
                 : uiaSession.ApplicationRoot;
+        }
+
+        // Tells whether a lookup runs on the Uia.Xpath engine: the session, or the server default when the session
+        // names no engine, selected it, and the locator has no screen-point or OCR segment. Those two segments
+        // never reach an XPath engine, so they keep their original handlers in every session.
+        private bool TestXpath3(
+            UiaSessionResponseModel uiaSession,
+            LocationStrategyModel locationStrategy
+        )
+        {
+            // Prefer the engine of the session; an empty option means the session accepted the server default.
+            var sessionEngine = uiaSession.Options?.XpathEngine;
+            var engine = string.IsNullOrEmpty(value: sessionEngine)
+                ? _settings.Engine
+                : sessionEngine;
+            if (XpathEngines.FindEngine(name: engine) != XpathEngines.Xpath3)
+            {
+                return false;
+            }
+
+            // Read the segment keys with the original parser, the one that decides what a screen segment is.
+            var (_, hierarchy) = FormatLocatorHierarchy(locationStrategy);
+            var keys = hierarchy.Select(segment => SegmentKeyExpression.Match(input: segment).Value);
+            var comparer = StringComparer.OrdinalIgnoreCase;
+            var screenKeys = keys.Intersect(second: ScreenSegmentKeys, comparer);
+
+            return !screenKeys.Any();
         }
 
         #endregion

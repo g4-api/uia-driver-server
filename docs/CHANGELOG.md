@@ -4,6 +4,26 @@ All notable changes to the UI Automation (UIA) Driver Server are listed here. Th
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each version heading matches a GitHub release tag
 without its `v` prefix.
 
+## Unreleased
+
+### Added
+
+- A second XPath engine, `Xpath3`, built on the [Uia.Xpath](https://github.com/g4-api/uia-xpath) library. It evaluates
+  the complete locator as XPath 3.1, so a locator can use functions such as `contains` and `starts-with`, every axis,
+  unions and grouped positions such as `(//Button)[2]`. See [XPath engines](locators.md#xpath-engines).
+- The `xpathEngine` option of `uia:options` selects the engine of one session. The `--xpath-engine` argument and the
+  `XpathEngine` setting in `appsettings.json` select the default of the server. An unknown name is rejected.
+- On `Xpath3`, a lookup the engine rejects still answers 404 `no such element`, and its message names the cause after
+  `Reason:`, for example an XPath syntax error.
+- The release includes the SaxonCS-HE license and a third-party notice in the `licenses` folder.
+
+### Deprecated
+
+- The original XPath engine, now named `Legacy`. It stays the default in this release, so existing flows run
+  unchanged. `Xpath3` becomes the default in the next release, and `Legacy` is removed after that. Test your flows on
+  `Xpath3` now. [What changes for existing locators](locators.md#what-changes-for-existing-locators) lists the
+  differences.
+
 ## 2026.12.14.48
 
 ### Added

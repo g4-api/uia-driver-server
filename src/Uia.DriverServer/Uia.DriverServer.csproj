@@ -53,6 +53,11 @@
 		<None Update="TrainData\eng.traineddata">
 			<CopyToOutputDirectory>Always</CopyToOutputDirectory>
 		</None>
+
+		<!-- The Xpath3 engine ships SaxonCS-HE, whose license asks for its text and source location in every copy. -->
+		<None Update="licenses\**">
+			<CopyToOutputDirectory>Always</CopyToOutputDirectory>
+		</None>
 	</ItemGroup>
 
 </Project>

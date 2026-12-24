@@ -4,7 +4,9 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.OpenApi;
 
@@ -56,6 +58,34 @@ var port = GetPort(args, defaultPort);
 // for the application to listen on all interfaces on port 5000
 // and 5001 for HTTPS requests by default
 builder.WebHost.UseUrls($"http://+:{port}");
+#endregion
+
+#region *** XPath Engine  ***
+// Function to read the default XPath engine from the CLI arguments or the application settings
+static string GetXpathEngine(string[] arguments, IConfiguration configuration)
+{
+    // Prefer the "--xpath-engine" argument, then the "XpathEngine" setting, then the original engine.
+    var index = Array.IndexOf(arguments, "--xpath-engine");
+    var name = index >= 0 && index + 1 < arguments.Length
+        ? arguments[index + 1]
+        : configuration["XpathEngine"];
+    var engine = string.IsNullOrEmpty(name)
+        ? XpathEngines.Legacy
+        : XpathEngines.FindEngine(name);
+
+    // Stop the server on an unknown name, so a typing error never starts it on another engine.
+    if (engine == null)
+    {
+        var message = $"The XPath engine '{name}' is not supported. " +
+            $"Use '{XpathEngines.Legacy}' or '{XpathEngines.Xpath3}'.";
+        throw new ArgumentException(message, nameof(arguments));
+    }
+
+    return engine;
+}
+
+// Extract the engine for every session that sends no "xpathEngine" option of its own
+var xpathEngine = GetXpathEngine(args, builder.Configuration);
 #endregion
 
 #region *** Service       ***
@@ -117,6 +147,12 @@ builder.Services.AddTransient<IOcrRepository, OcrRepository>();
 builder.Services.AddTransient<ISessionsRepository, SessionsRepository>();
 builder.Services.AddTransient<IUiaDomain, UiaDomain>();
 
+// Add the server-wide XPath settings as a singleton service for the elements repository
+builder.Services.AddSingleton(new XpathSettingsModel
+{
+    Engine = xpathEngine
+});
+
 // Register JsonSerializerOptions as a singleton service
 builder.Services.AddSingleton(provider => provider.GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions);
 #endregion
@@ -154,6 +190,9 @@ app.MapControllers();
 // Invoke the command from the command line arguments (if any)
 CommandBase.FindCommand(args)?.Invoke(args);
 #endregion
+
+// Write the default XPath engine to the log, so a support request can tell which engine resolved a locator
+app.Logger.LogInformation("Default XPath engine: {XpathEngine}", xpathEngine);
 
 // Set the process DPI awareness context to Per Monitor v2 (-4)
 User32.SetDpiAwareness();

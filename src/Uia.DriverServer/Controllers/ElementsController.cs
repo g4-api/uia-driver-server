@@ -84,14 +84,24 @@ namespace Uia.DriverServer.Controllers
             [SwaggerParameter(Description = "The unique identifier for the session in which the element will be found.")] string session,
             [SwaggerRequestBody(Description = "The locator strategy model containing the strategy to find the element.")] LocationStrategyModel locator)
         {
-            // Find the element using the domain's elements repository
-            var (statusCode, elementModel) = _domain.ElementsRepository.FindElement(session, locator);
+            // Find the element from the session root and keep the cause of a rejected lookup
+            var (statusCode, elementModel, reason) = _domain.ElementsRepository.ResolveElement(
+                session,
+                element: string.Empty,
+                locationStrategy: locator
+            );
 
             // Check if the element was not found
             if (statusCode == StatusCodes.Status404NotFound || elementModel == null)
             {
-                // Return a not found response if the element was not found
-                return NotFound(WebDriverResponseModel.NewElementNotFoundResponse(locator, session));
+                // Return a not found response that names the cause when the XPath engine reported one
+                var response = WebDriverResponseModel.NewElementNotFoundResponse(
+                    locationStrategy: locator,
+                    session,
+                    reason
+                );
+
+                return NotFound(response);
             }
 
             // Prepare the response value containing the element reference
@@ -121,14 +131,24 @@ namespace Uia.DriverServer.Controllers
             [SwaggerParameter(Description = "The unique identifier for the parent element within which to find the target element.")] string element,
             [SwaggerRequestBody(Description = "The locator strategy model containing the strategy to find the element.")] LocationStrategyModel locator)
         {
-            // Find the element using the domain's elements repository
-            var (statusCode, elementModel) = _domain.ElementsRepository.FindElement(session, element, locator);
+            // Find the element below the parent element and keep the cause of a rejected lookup
+            var (statusCode, elementModel, reason) = _domain.ElementsRepository.ResolveElement(
+                session,
+                element,
+                locationStrategy: locator
+            );
 
             // Check if the element was not found
             if (statusCode == StatusCodes.Status404NotFound || elementModel == null)
             {
-                // Return a not found response if the element was not found
-                return NotFound(WebDriverResponseModel.NewElementNotFoundResponse(locator, session));
+                // Return a not found response that names the cause when the XPath engine reported one
+                var response = WebDriverResponseModel.NewElementNotFoundResponse(
+                    locationStrategy: locator,
+                    session,
+                    reason
+                );
+
+                return NotFound(response);
             }
 
             // Prepare the response value containing the element reference
