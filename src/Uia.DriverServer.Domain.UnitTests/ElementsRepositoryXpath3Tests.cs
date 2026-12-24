@@ -169,6 +169,24 @@ namespace Uia.DriverServer.Domain.UnitTests
             Assert.IsFalse(string.IsNullOrEmpty(reason));
         }
 
+        [TestMethod(DisplayName = "Verify that an OCR locator keeps its own handler in an Xpath3 session.")]
+        public void FindElementOcrTest()
+        {
+            // Arrange: a session on the Xpath3 engine, where "ocr(...)" would be an unknown XPath function.
+            var (repository, session, _) = NewContext(sessionEngine: XpathEngines.Xpath3);
+
+            // Act: resolve text that is not on the screen.
+            var (_, element, reason) = repository.ResolveElement(
+                session: session.SessionId,
+                element: string.Empty,
+                locationStrategy: NewLocator("ocr(no-such-text-7f3a9c)")
+            );
+
+            // Assert: nothing matches, and no cause is reported because the XPath engine never saw the locator.
+            Assert.IsNull(element);
+            Assert.AreEqual(expected: string.Empty, actual: reason);
+        }
+
         [TestMethod(DisplayName = "Verify that a parent step returns the parent of the cached element in an " +
             "Xpath3 session.")]
         public void FindElementParentStepTest()
