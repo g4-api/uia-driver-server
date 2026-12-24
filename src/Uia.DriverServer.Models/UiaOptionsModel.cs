@@ -50,5 +50,13 @@ namespace Uia.DriverServer.Models
         /// </summary>
         /// <value>The working directory as a string.</value>
         public string WorkingDirectory { get; set; }
+
+        /// <summary>
+        /// Gets or sets the XPath engine that resolves the locators of this session.
+        /// </summary>
+        /// <value>
+        /// One of the <see cref="XpathEngines"/> names in any letter case. An empty value uses the server default.
+        /// </value>
+        public string XpathEngine { get; set; }
     }
 }

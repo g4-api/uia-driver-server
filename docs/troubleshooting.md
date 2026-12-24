@@ -18,7 +18,7 @@ Back to the README.
 
 **Fix:** Create a new session with `POST /session`. A `DELETE` request skips the session check, so it never gets this error.
 
-**Source:** `Uia.DriverServer.Models/WebDriverResponseModel.cs:133`, `Uia.DriverServer/Middlewares/ErrorHandlingMiddleware.cs:85, 201-217`
+**Source:** `Uia.DriverServer.Models/WebDriverResponseModel.cs:181`, `Uia.DriverServer/Middlewares/ErrorHandlingMiddleware.cs:85, 201-217`
 
 ### Current sessions stack is full, the maximum allowed sessions number is 1
 
@@ -38,7 +38,7 @@ Back to the README.
 
 **Fix:** Use a full path to the executable. For a process that is already running, set `mount` to `true` and make sure the process name is contained in `app`. Start the application yourself first if it needs a long start up.
 
-**Source:** `Uia.DriverServer.Domain/SessionsRepository.cs:401-423`, `Uia.DriverServer.Domain/SessionsRepository.cs:211`
+**Source:** `Uia.DriverServer.Domain/SessionsRepository.cs:417-439`, `Uia.DriverServer.Domain/SessionsRepository.cs:227`
 
 ## Element errors
 
@@ -50,7 +50,27 @@ Back to the README.
 
 **Fix:** Correct the locator, or wait for the window to finish drawing and retry.
 
-**Source:** `Uia.DriverServer.Models/WebDriverResponseModel.cs:64-65`, `Uia.DriverServer/Controllers/ElementsController.cs:91-94`
+**Source:** `Uia.DriverServer.Models/WebDriverResponseModel.cs:79-91`, `Uia.DriverServer/Controllers/ElementsController.cs:95-105`
+
+### no such element with a Reason
+
+**Cause:** The session runs on the `Xpath3` engine and the engine rejected the lookup. The message ends with `Reason:` and the cause: an XPath syntax error, a locator that selects values instead of elements, an element that no longer exists, or a lookup that ran past the session timeout. The HTTP status is 404.
+
+**Check:** Read the text after `Reason:`. For a syntax error it names the token the XPath compiler did not expect.
+
+**Fix:** Correct the locator. If the same locator works on the `Legacy` engine, see [What changes for existing locators](locators.md#what-changes-for-existing-locators).
+
+**Source:** `Uia.DriverServer.Domain/Xpath3Engine.cs:63-109`, `Uia.DriverServer.Models/WebDriverResponseModel.cs:82-86`
+
+### The XPath engine 'NAME' is not supported
+
+**Cause:** The `xpathEngine` option of a session request, the `--xpath-engine` argument or the `XpathEngine` setting names an engine the server does not have. A session request answers HTTP 400 with `invalid argument`. The server stops at startup for the argument and the setting.
+
+**Check:** Compare the value with the two engine names, `Legacy` and `Xpath3`.
+
+**Fix:** Use one of the two names. Letter case does not matter.
+
+**Source:** `Uia.DriverServer.Domain/SessionsRepository.cs:193-207`, `Uia.DriverServer/Program.cs:65-88`
 
 ### stale element reference
 
@@ -60,7 +80,7 @@ Back to the README.
 
 **Fix:** Find the element again and use the new id.
 
-**Source:** `Uia.DriverServer.Models/WebDriverResponseModel.cs:155-156`, `Uia.DriverServer/Controllers/ElementsController.cs:58`
+**Source:** `Uia.DriverServer.Models/WebDriverResponseModel.cs:202-203`, `Uia.DriverServer/Controllers/ElementsController.cs:58`
 
 ### Element or session not found
 
@@ -80,11 +100,11 @@ Back to the README.
 
 **Fix:** Send a locator with at least one segment.
 
-**Source:** `Uia.DriverServer.Domain/ElementsRepository.cs:117-121`
+**Source:** `Uia.DriverServer.Domain/ElementsRepository.cs:294-298`
 
 ### Unsupported control type: NAME
 
-**Cause:** An XPath locator uses a control type name that the parser does not know. The server answers HTTP 500 with this message.
+**Cause:** An XPath locator uses a control type name that the `Legacy` parser does not know. The server answers HTTP 500 with this message.
 
 **Check:** Compare the name with the control type names in the parser mapping.
 
@@ -132,7 +152,7 @@ Back to the README.
 
 **Fix:** Run the operation on a session that was started for an application window.
 
-**Source:** `Uia.DriverServer.Domain/SessionsRepository.cs:339-342`
+**Source:** `Uia.DriverServer.Domain/SessionsRepository.cs:355-358`
 
 ## Input errors
 

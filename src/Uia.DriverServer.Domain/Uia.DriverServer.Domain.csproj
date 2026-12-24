@@ -49,6 +49,10 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<PackageReference Include="Uia.Xpath" Version="2026.12.24.6" />
+	</ItemGroup>
+
+	<ItemGroup>
 		<InternalsVisibleTo Include="Uia.DriverServer.Domain.UnitTests" />
 	</ItemGroup>
 

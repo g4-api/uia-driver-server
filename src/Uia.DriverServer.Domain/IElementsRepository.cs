@@ -40,6 +40,24 @@ namespace Uia.DriverServer.Domain
         (int Status, UiaElementModel ElementModel) FindElement(string session, string element, LocationStrategyModel locationStrategy);
 
         /// <summary>
+        /// Finds an element and reports why the lookup failed when the XPath engine rejected it.
+        /// </summary>
+        /// <param name="session">The unique identifier for the automation session.</param>
+        /// <param name="element">The identifier of the element to search from. Empty searches from the session root.</param>
+        /// <param name="locationStrategy">The strategy to locate the element.</param>
+        /// <returns>
+        /// A tuple containing:
+        /// - Status: An HTTP status code indicating the result of the operation.
+        /// - ElementModel: The found element model.
+        /// - Reason: The cause of a rejected lookup, such as an XPath syntax error. Empty for a match or a plain miss.
+        /// </returns>
+        (int Status, UiaElementModel ElementModel, string Reason) ResolveElement(
+            string session,
+            string element,
+            LocationStrategyModel locationStrategy
+        );
+
+        /// <summary>
         /// Finds UI automation elements based on the provided session and location strategy.
         /// </summary>
         /// <param name="session">The session identifier.</param>

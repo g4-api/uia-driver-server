@@ -1,0 +1,16 @@
+Third-party notices
+===================
+
+The UIA Driver Server includes the following components for its Xpath3 engine.
+
+Uia.Xpath
+  License: Apache License 2.0
+  Project: https://github.com/g4-api/uia-xpath
+
+SaxonCS-HE 13.1.0 (SaxonCS-HE.dll)
+  License: Mozilla Public License 2.0. The full text is in SaxonCS-HE-LICENSE.txt in this folder.
+  Copyright: Saxonica Ltd
+  Package: https://www.nuget.org/packages/SaxonCS-HE/13.1.0
+  Source:  https://github.com/Saxonica/Saxon-HE/tree/main/13/source
+
+SaxonCS-HE is distributed here unmodified, in executable form.
