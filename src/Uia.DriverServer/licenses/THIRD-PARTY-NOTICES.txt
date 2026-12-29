@@ -3,9 +3,9 @@ Third-party notices
 
 The UIA Driver Server includes the following components for its Xpath3 engine.
 
-Uia.Xpath
+G4.Uia.Xpath and G4.Xpath.Core
   License: Apache License 2.0
-  Project: https://github.com/g4-api/uia-xpath
+  Project: https://github.com/g4-api/g4-xpath
 
 SaxonCS-HE 13.1.0 (SaxonCS-HE.dll)
   License: Mozilla Public License 2.0. The full text is in SaxonCS-HE-LICENSE.txt in this folder.
