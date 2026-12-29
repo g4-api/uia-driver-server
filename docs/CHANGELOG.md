@@ -4,6 +4,12 @@ All notable changes to the UI Automation (UIA) Driver Server are listed here. Th
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each version heading matches a GitHub release tag
 without its `v` prefix.
 
+## Unreleased
+
+### Changed
+
+- The `Xpath3` engine uses the `G4.Xpath.Uia` package, the new name of `Uia.Xpath`. Locators return the same results.
+
 ## 2026.12.24.49
 
 ### Added
