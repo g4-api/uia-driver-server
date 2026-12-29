@@ -507,7 +507,7 @@ namespace Uia.DriverServer.Domain
 
 #pragma warning restore IDE0051
 
-        // Resolves one element with the Uia.Xpath engine and publishes a match to the session element cache.
+        // Resolves one element with the G4.Xpath.Uia engine and publishes a match to the session element cache.
         // A rejected lookup is recorded with its cause and returned as not found, leaving the session unchanged.
         private (int Status, UiaElementModel ElementModel, string Reason) FindElementByXpath3(
             UiaSessionResponseModel uiaSession,
@@ -692,7 +692,7 @@ namespace Uia.DriverServer.Domain
 #endif
         }
 
-        // Resolves every match with the Uia.Xpath engine and publishes each one to the session element cache.
+        // Resolves every match with the G4.Xpath.Uia engine and publishes each one to the session element cache.
         // A rejected lookup is recorded with its cause and returns no elements, leaving the session unchanged.
         private List<UiaElementModel> FindElementsByXpath3(
             UiaSessionResponseModel uiaSession,
@@ -874,7 +874,7 @@ namespace Uia.DriverServer.Domain
                 : uiaSession.ApplicationRoot;
         }
 
-        // Tells whether a lookup runs on the Uia.Xpath engine: the session, or the server default when the session
+        // Tells whether a lookup runs on the G4.Xpath.Uia engine: the session, or the server default when the session
         // names no engine, selected it, and the locator has no screen-point or OCR segment. Those two segments
         // never reach an XPath engine, so they keep their original handlers in every session.
         private bool TestXpath3(

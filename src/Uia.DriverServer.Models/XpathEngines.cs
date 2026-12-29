@@ -18,7 +18,7 @@ public static class XpathEngines
     public const string Legacy = nameof(Legacy);
 
     /// <summary>
-    /// The Uia.Xpath engine. It evaluates the complete locator as XPath 3.1.
+    /// The G4.Xpath.Uia engine. It evaluates the complete locator as XPath 3.1.
     /// </summary>
     public const string Xpath3 = nameof(Xpath3);
 
