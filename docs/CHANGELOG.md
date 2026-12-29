@@ -8,7 +8,7 @@ without its `v` prefix.
 
 ### Changed
 
-- The `Xpath3` engine uses the `G4.Uia.Xpath` package, the new name of `Uia.Xpath`. Locators return the same results.
+- The `Xpath3` engine uses the `G4.Xpath.Uia` package, the new name of `Uia.Xpath`. Locators return the same results.
 
 ## 2026.12.24.49
 

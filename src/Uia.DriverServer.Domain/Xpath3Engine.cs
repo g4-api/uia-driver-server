@@ -1,5 +1,5 @@
-using G4.Uia.Xpath;
 using G4.Xpath.Core;
+using G4.Xpath.Uia;
 
 using Microsoft.AspNetCore.Http;
 
@@ -17,12 +17,12 @@ using UIAutomationClient;
 namespace Uia.DriverServer.Domain;
 
 /// <summary>
-/// Resolves locators with the G4.Uia.Xpath engine and returns the results in the driver's element model.
+/// Resolves locators with the G4.Xpath.Uia engine and returns the results in the driver's element model.
 /// </summary>
 /// <remarks>
 /// The class only computes results. The repository that calls it owns the session element cache.
 /// The <c>.</c> and <c>..</c> steps that open a locator are resolved here with the raw tree walker, because the
-/// driver lets a parent step leave the window and G4.Uia.Xpath stops at the window that encloses the element.
+/// driver lets a parent step leave the window and G4.Xpath.Uia stops at the window that encloses the element.
 /// </remarks>
 internal static class Xpath3Engine
 {

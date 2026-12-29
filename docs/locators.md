@@ -15,7 +15,7 @@ The server resolves XPath locators with one of two engines. Each session uses on
 | Engine | What it does | Status |
 | --- | --- | --- |
 | `Legacy` | Converts each locator step to one UI Automation condition. It supports control types, attribute tests with `and` and `or`, positions and the special locators on this page. | Deprecated. It is the default in this release. |
-| `Xpath3` | Evaluates the complete locator as XPath 3.1 with the [G4.Uia.Xpath](https://github.com/g4-api/g4-xpath) library. | It becomes the default in the next release. |
+| `Xpath3` | Evaluates the complete locator as XPath 3.1 with the [G4.Xpath.Uia](https://github.com/g4-api/g4-xpath) library. | It becomes the default in the next release. |
 
 The OCR and Coords locators work the same way on both engines. The Object Model locator also works on both, but `Xpath3` needs it less, because every locator already has full XPath.
 
@@ -46,7 +46,7 @@ Set the `xpathEngine` option of a session, or change the server default. See [Ch
 | `//Group[Button[@Name='Save']]/Edit` | Edit boxes of every group that holds a **Save** button |
 | `/Desktop/Window[@Name='A']/Edit \| /Desktop/Window[@Name='B']/Edit` | Edit boxes of two windows |
 
-A leading `/Desktop` starts at the desktop on both engines. See the [G4.Uia.Xpath reference](https://github.com/g4-api/g4-xpath/blob/main/docs/xpath-reference.md) for the full syntax and the property names.
+A leading `/Desktop` starts at the desktop on both engines. See the [G4.Xpath.Uia reference](https://github.com/g4-api/g4-xpath/blob/main/docs/xpath-reference.md) for the full syntax and the property names.
 
 ### What Changes for Existing Locators
 
