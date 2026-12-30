@@ -1,0 +1,49 @@
+# Workflow to test every pull request; it releases nothing
+name: Test Pull Request
+
+# Permissions for the workflow
+permissions:
+  contents: read
+
+# Trigger workflow on every pull request
+on:
+  pull_request:
+    paths-ignore:
+      - '**/*.md'
+  # Allow a manual run
+  workflow_dispatch:
+
+# Default settings for all run steps
+defaults:
+  run:
+    working-directory: src
+
+# Define jobs for the workflow
+jobs:
+  # Job to run the unit tests; a failed test fails the pull request
+  invoke-unit-tests:
+    name: Invoke Unit Tests
+    runs-on: windows-latest
+
+    steps:
+    # Step to checkout the repository
+    - name: Checkout repository
+      uses: actions/checkout@v7
+
+    # Step to setup .NET Core SDK
+    - name: Setup .NET Core SDK
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 10
+
+    # Add msbuild to PATH, because the test project's UIAutomationClient COM reference builds only with MSBuild
+    - name: Add msbuild to PATH
+      uses: microsoft/setup-msbuild@v2
+
+    # Step to build the unit tests and the projects they reference
+    - name: Build Unit Tests
+      run: msbuild Uia.DriverServer.Domain.UnitTests/Uia.DriverServer.Domain.UnitTests.csproj /restore /t:Build /p:Configuration=Debug
+
+    # Step to run the unit tests that need no desktop application
+    - name: Invoke Unit Tests
+      run: dotnet test Uia.DriverServer.Domain.UnitTests/Uia.DriverServer.Domain.UnitTests.csproj --no-build --configuration Debug --filter "TestCategory!=LocalOnly"

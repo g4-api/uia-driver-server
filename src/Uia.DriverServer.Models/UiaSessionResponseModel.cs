@@ -111,6 +111,15 @@ namespace Uia.DriverServer.Models
         public IDictionary<string, UiaElementModel> Elements { get; set; }
 
         /// <summary>
+        /// Gets or sets the keyboard layout that W3C keyboard actions use to find the key of a character.
+        /// </summary>
+        /// <remarks>
+        /// A W3C actions request names no layout, so the session remembers the last layout a client set.
+        /// </remarks>
+        [JsonIgnore]
+        public string KeyboardLayout { get; set; } = User32KeyboardInputOptions.KeyboardLayouts.EnglishUnitedStates;
+
+        /// <summary>
         /// Gets or sets the configuration options for UI automation operations.
         /// </summary>
         [JsonIgnore]

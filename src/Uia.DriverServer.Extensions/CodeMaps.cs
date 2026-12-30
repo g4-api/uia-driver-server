@@ -261,62 +261,31 @@ namespace Uia.DriverServer.Extensions
             ["Win"] = 0x5B,         // Windows key, played as the left Windows key
             ["LWin"] = 0x5B,        // Left Windows key
             ["RWin"] = 0x5C,        // Right Windows key
-            ["\\uE000"] = 0x01,     // Null
-            ["\\uE001"] = 0x02,     // Cancel
-            ["\\uE002"] = 0x03,     // Help
-            ["\\uE003"] = 0x0E,     // Backspace
-            ["\\uE004"] = 0x0F,     // Tab
-            ["\\uE005"] = 0x04,     // Clear
-            ["\\uE006"] = 0x1C,     // Return
-            ["\\uE007"] = 0x1C,     // Enter
-            ["\\uE008"] = 0x2A,     // Shift
-            ["\\uE009"] = 0x1D,     // Control
-            ["\\uE00A"] = 0x38,     // Alt
-            ["\\uE00B"] = 0x39,     // Pause
-            ["\\uE00C"] = 0x01,     // Escape
-            ["\\uE00D"] = 0x39,     // Space
-            ["\\uE00E"] = 0x49,     // PageUp
-            ["\\uE00F"] = 0x51,     // PageDown
-            ["\\uE010"] = 0x4F,     // End
-            ["\\uE011"] = 0x47,     // Home
-            ["\\uE012"] = 0x4B,     // Left / ArrowLeft
-            ["\\uE013"] = 0x48,     // Up / ArrowUp
-            ["\\uE014"] = 0x4D,     // Right / ArrowRight
-            ["\\uE015"] = 0x50,     // Down / ArrowDown
-            ["\\uE016"] = 0x52,     // Insert
-            ["\\uE017"] = 0x53,     // Delete
-            ["\\uE018"] = 0x27,     // Semicolon
-            ["\\uE019"] = 0x0D,     // Equal
-            ["\\uE01A"] = 0x52,     // NumberPad0
-            ["\\uE01B"] = 0x4F,     // NumberPad1
-            ["\\uE01C"] = 0x50,     // NumberPad2
-            ["\\uE01D"] = 0x51,     // NumberPad3
-            ["\\uE01E"] = 0x4B,     // NumberPad4
-            ["\\uE01F"] = 0x4C,     // NumberPad5
-            ["\\uE020"] = 0x4D,     // NumberPad6
-            ["\\uE021"] = 0x47,     // NumberPad7
-            ["\\uE022"] = 0x48,     // NumberPad8
-            ["\\uE023"] = 0x49,     // NumberPad9
-            ["\\uE024"] = 0x37,     // Multiply
-            ["\\uE025"] = 0x4E,     // Add
-            ["\\uE026"] = 0x04,     // Separator
-            ["\\uE027"] = 0x4A,     // Subtract
-            ["\\uE028"] = 0x53,     // Decimal
-            ["\\uE029"] = 0x35,     // Divide
-            ["\\uE031"] = 0x3B,     // F1
-            ["\\uE032"] = 0x3C,     // F2
-            ["\\uE033"] = 0x3D,     // F3
-            ["\\uE034"] = 0x3E,     // F4
-            ["\\uE035"] = 0x3F,     // F5
-            ["\\uE036"] = 0x40,     // F6
-            ["\\uE037"] = 0x41,     // F7
-            ["\\uE038"] = 0x42,     // F8
-            ["\\uE039"] = 0x43,     // F9
-            ["\\uE03A"] = 0x44,     // F10
-            ["\\uE03B"] = 0x57,     // F11
-            ["\\uE03C"] = 0x58,     // F12
-            ["\\uE03D"] = 0x5B,     // Meta / Command
-            ["\\uE040"] = 0x29      // ZenkakuHankaku
+
+            // Modifier keys by side. The right keys share the scan code of the left keys and are extended.
+            ["Shift"] = 0x2A,       // Shift without a side, played as the left Shift key
+            ["LCtrl"] = 0x1D,       // Left Control key
+            ["RCtrl"] = 0x1D,       // Right Control key
+            ["LAlt"] = 0x38,        // Left Alt key
+            ["RAlt"] = 0x38,        // Right Alt key
+
+            // Numeric keypad keys. The digits type a number only while Num Lock is on.
+            ["Num *"] = 0x37,       // Keypad Multiply key
+            ["Num +"] = 0x4E,       // Keypad Add key
+            ["Num -"] = 0x4A,       // Keypad Subtract key
+            ["Num /"] = 0x35,       // Keypad Divide key
+            ["Num 0"] = 0x52,       // Keypad 0 key
+            ["Num 1"] = 0x4F,       // Keypad 1 key
+            ["Num 2"] = 0x50,       // Keypad 2 key
+            ["Num 3"] = 0x51,       // Keypad 3 key
+            ["Num 4"] = 0x4B,       // Keypad 4 key
+            ["Num 5"] = 0x4C,       // Keypad 5 key
+            ["Num 6"] = 0x4D,       // Keypad 6 key
+            ["Num 7"] = 0x47,       // Keypad 7 key
+            ["Num 8"] = 0x48,       // Keypad 8 key
+            ["Num 9"] = 0x49,       // Keypad 9 key
+            ["Num Del"] = 0x53,     // Keypad Decimal key
+            ["Num Enter"] = 0x1C    // Keypad Enter key
         };
 
         /// <summary>
@@ -326,7 +295,7 @@ namespace Uia.DriverServer.Extensions
         /// A scan-code input for one of these keys must also carry the extended-key flag. Without it, Windows reads the
         /// shared scan code as a numeric keypad key, so Up arrives as NumPad8 and types 8 while Num Lock is on, and
         /// PrtSc arrives as the keypad Multiply key. Matching is by key name rather than by scan code because the
-        /// numeric keypad tokens, such as , share scan codes with the navigation keys and must remain keypad keys.
+        /// numeric keypad keys share scan codes with the navigation keys and must remain keypad keys.
         /// See https://learn.microsoft.com/windows/win32/inputdev/about-keyboard-input#extended-key-flag.
         /// </remarks>
         public static HashSet<string> ExtendedKeys => new(StringComparer.OrdinalIgnoreCase)
@@ -346,21 +315,109 @@ namespace Uia.DriverServer.Extensions
             // System keys, including the Windows keys whose scan codes exist only with the 0xE0 prefix.
             "LWin",
             "PrtSc",
+            "RAlt",
+            "RCtrl",
             "RWin",
             "Win",
 
-            // WebDriver navigation tokens (PageUp through Delete) and the Meta / Command token.
-            "\\uE00E",
-            "\\uE00F",
-            "\\uE010",
-            "\\uE011",
-            "\\uE012",
-            "\\uE013",
-            "\\uE014",
-            "\\uE015",
-            "\\uE016",
-            "\\uE017",
-            "\\uE03D"
+            // The two keypad keys that share a scan code with a key of the main block.
+            "Num /",
+            "Num Enter"
+        };
+
+        /// <summary>
+        /// Gets the characters that are sent as text, because a supported layout has no key for them.
+        /// </summary>
+        /// <remarks>
+        /// The US English layout has no key for the euro sign, and other layouts place it on different keys. Windows
+        /// delivers a character input unchanged in every layout.
+        /// </remarks>
+        public static HashSet<string> UnicodeCharacters => ["€"];
+
+        /// <summary>
+        /// Gets the virtual keys of the key names that have no single scan code.
+        /// </summary>
+        /// <remarks>
+        /// Pause sends a sequence with the 0xE1 prefix, which a scan-code input cannot express. The other keys exist
+        /// only on old keyboards. See https://learn.microsoft.com/windows/win32/inputdev/virtual-key-codes.
+        /// </remarks>
+        public static Dictionary<string, ushort> VirtualKeys => new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Cancel"] = 0x03,    // VK_CANCEL
+            ["Clear"] = 0x0C,     // VK_CLEAR
+            ["Help"] = 0x2F,      // VK_HELP
+            ["Pause"] = 0x13,     // VK_PAUSE
+            ["Separator"] = 0x6C  // VK_SEPARATOR
+        };
+
+        /// <summary>
+        /// Gets the key name of each W3C WebDriver key token.
+        /// </summary>
+        /// <remarks>
+        /// The tokens are listed at https://www.w3.org/TR/webdriver/#keyboard-actions. The Null token is left out,
+        /// because it names no key.
+        /// </remarks>
+        public static Dictionary<string, string> WebDriverKeys => new()
+        {
+            ["\uE001"] = "Cancel",
+            ["\uE002"] = "Help",
+            ["\uE003"] = "Backspace",
+            ["\uE004"] = "Tab",
+            ["\uE005"] = "Clear",
+            ["\uE006"] = "Enter",
+            ["\uE007"] = "Enter",
+            ["\uE008"] = "LShift",
+            ["\uE009"] = "LCtrl",
+            ["\uE00A"] = "LAlt",
+            ["\uE00B"] = "Pause",
+            ["\uE00C"] = "Esc",
+            ["\uE00D"] = "Spacebar",
+            ["\uE00E"] = "PgUp",
+            ["\uE00F"] = "PgDn",
+            ["\uE010"] = "End",
+            ["\uE011"] = "Home",
+            ["\uE012"] = "Left",
+            ["\uE013"] = "Up",
+            ["\uE014"] = "Right",
+            ["\uE015"] = "Down",
+            ["\uE016"] = "Ins",
+            ["\uE017"] = "Del",
+            ["\uE018"] = ";",
+            ["\uE019"] = "=",
+            ["\uE01A"] = "Num 0",
+            ["\uE01B"] = "Num 1",
+            ["\uE01C"] = "Num 2",
+            ["\uE01D"] = "Num 3",
+            ["\uE01E"] = "Num 4",
+            ["\uE01F"] = "Num 5",
+            ["\uE020"] = "Num 6",
+            ["\uE021"] = "Num 7",
+            ["\uE022"] = "Num 8",
+            ["\uE023"] = "Num 9",
+            ["\uE024"] = "Num *",
+            ["\uE025"] = "Num +",
+            ["\uE026"] = "Separator",
+            ["\uE027"] = "Num -",
+            ["\uE028"] = "Num Del",
+            ["\uE029"] = "Num /",
+            ["\uE031"] = "F1",
+            ["\uE032"] = "F2",
+            ["\uE033"] = "F3",
+            ["\uE034"] = "F4",
+            ["\uE035"] = "F5",
+            ["\uE036"] = "F6",
+            ["\uE037"] = "F7",
+            ["\uE038"] = "F8",
+            ["\uE039"] = "F9",
+            ["\uE03A"] = "F10",
+            ["\uE03B"] = "F11",
+            ["\uE03C"] = "F12",
+            ["\uE03D"] = "LWin",
+            ["\uE040"] = "`",
+            ["\uE050"] = "RShift",
+            ["\uE051"] = "RCtrl",
+            ["\uE052"] = "RAlt",
+            ["\uE053"] = "RWin"
         };
 
         // TODO: Add more keyboard layout scan code maps here. Modified keys behavior is different for each layout especially for right-to-left languages.
@@ -415,8 +472,7 @@ namespace Uia.DriverServer.Extensions
             ["W"] = (Modifier: 0x2A, ModifiedKeyCode: 0x11),  // Shift + W
             ["X"] = (Modifier: 0x2A, ModifiedKeyCode: 0x2D),  // Shift + X
             ["Y"] = (Modifier: 0x2A, ModifiedKeyCode: 0x15),  // Shift + Y
-            ["Z"] = (Modifier: 0x2A, ModifiedKeyCode: 0x2C),  // Shift + Z
-            ["€"] = (Modifier: 0x40, ModifiedKeyCode: 0x05)   // AltGr + 5
+            ["Z"] = (Modifier: 0x2A, ModifiedKeyCode: 0x2C)   // Shift + Z
         };
 
         /// <summary>
@@ -435,10 +491,13 @@ namespace Uia.DriverServer.Extensions
         /// <param name="layout">The identifier for the desired keyboard layout (e.g., "en-US", "he-IL").</param>
         /// <returns>
         /// A dictionary mapping keys to their corresponding scan codes for the specified layout.
-        /// If no matching layout is found, the default US English code map is returned.
         /// </returns>
+        /// <exception cref="Models.InvalidInputException">The driver has no code map for the layout.</exception>
         public static Dictionary<string, ushort> GetLayoutMap(string layout)
         {
+            // Reject an unknown layout, because another layout's code map presses the wrong keys.
+            KeyResolver.AssertLayout(layout);
+
             // Use ordinal (case-insensitive) comparison for matching layout identifiers.
             const StringComparison comparison = StringComparison.OrdinalIgnoreCase;
 
@@ -448,13 +507,12 @@ namespace Uia.DriverServer.Extensions
                 .Where(i => i.GetCustomAttribute<KeyboardLayoutAttribute>() != null);
 
             // Find the property whose associated KeyboardLayoutAttribute matches the provided layout.
-            var mapProperty = maps.FirstOrDefault(i => i
+            var mapProperty = maps.First(i => i
                 .GetCustomAttribute<KeyboardLayoutAttribute>()
                 .Layout.Equals(layout, comparison));
 
             // Retrieve the scan code mapping dictionary from the found property.
-            // If no property matches, fall back to the default US English code map.
-            return mapProperty?.GetValue(null) as Dictionary<string, ushort> ?? EnUnitedStatesCodeMap;
+            return (Dictionary<string, ushort>)mapProperty.GetValue(null);
         }
 
         /// <summary>

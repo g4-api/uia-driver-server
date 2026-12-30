@@ -4,6 +4,37 @@ All notable changes to the UI Automation (UIA) Driver Server are listed here. Th
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each version heading matches a GitHub release tag
 without its `v` prefix.
 
+## Unreleased
+
+### Added
+
+- `DELETE session/{session}/actions` releases the keys and mouse buttons a session still holds.
+- Key names for the left and right modifiers (`LCtrl`, `RCtrl`, `LAlt`, `RAlt`), `Shift`, `Pause` and the numeric keypad,
+  such as `Num 5` and `Num Enter`.
+
+### Changed
+
+- A keyboard `delay` of `0` means no pause. A request without a `delay` still pauses 100 milliseconds. See
+  [Keyboard input](endpoints.md#keyboard-input).
+- An unknown key, a character the layout cannot type, an unsupported layout and a delay outside 0 to 60000 are rejected
+  with 400 before a key is pressed. The driver used to skip them, press a wrong key or wait forever.
+- Text with a line break is rejected, because the driver cannot type it. The line break used to be dropped.
+- Keyboard and actions requests of all sessions run one at a time, so their keys never mix.
+- W3C actions run all input sources together, tick by tick.
+- A layout change waits until Windows confirms it.
+
+### Fixed
+
+- A shortcut that fails halfway releases the keys it pressed.
+- Input that Windows refuses is reported with 500 instead of success.
+- Error responses carry their message. They were empty.
+- A request without a required field is answered with 400, and a request on an unknown session with 404. Both could be
+  answered with 200.
+- Keyboard requests without `options` work and use the defaults.
+- Special keys in W3C actions, such as Shift, Enter and the arrows, reach the application.
+- Pause no longer types a space.
+- Typing `€` enters the euro sign. It used to press F6 and 4.
+
 ## 2026.12.29.50
 
 ### Changed
