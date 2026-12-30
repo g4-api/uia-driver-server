@@ -78,6 +78,7 @@ public sealed class InputDispatcher(
     /// <param name="milliseconds">The time to wait; <c>0</c> returns at once.</param>
     public void Wait(int milliseconds)
     {
+        // Skip the call for zero, because even an empty sleep gives up the rest of the time slice.
         if (milliseconds > 0)
         {
             pause(milliseconds);
@@ -91,6 +92,7 @@ public sealed class InputDispatcher(
     /// <exception cref="NativeInputException">Windows refused a release, so a key or a button can still be down.</exception>
     public void ResetHeldInputs(List<Input> heldInputs)
     {
+        // Send nothing when no key is held, so a clean request never reports a cleanup failure.
         if (heldInputs.Count > 0)
         {
             Send(inputs: [.. Enumerable.Reverse(heldInputs)], heldInputs);
@@ -201,6 +203,7 @@ public sealed class InputDispatcher(
     /// <exception cref="InvalidInputException">The driver does not support the layout.</exception>
     public (bool IsConfirmed, bool IsMismatch) SwitchLayout(string layout)
     {
+        // Reject an unsupported layout before the window in front is asked to change.
         KeyResolver.AssertLayout(layout);
 
         return switchLayout(layout);
@@ -227,6 +230,7 @@ public sealed class InputDispatcher(
             return release;
         }
 
+        // A mouse move, a button release and the wheel hold nothing, so they have nothing to release.
         return null;
     }
 
@@ -240,6 +244,7 @@ public sealed class InputDispatcher(
             return false;
         }
 
+        // Compare only the fields that identify the key or the button, because the time stamps can differ.
         return left.type == (int)SendInputEventType.Keyboard
             ? (left.union.ki.wVk, left.union.ki.wScan, left.union.ki.dwFlags) ==
                 (right.union.ki.wVk, right.union.ki.wScan, right.union.ki.dwFlags)
@@ -272,6 +277,7 @@ public sealed class InputDispatcher(
     {
         var heldInputs = new List<Input>();
 
+        // Run the request, and release what it still holds only when it fails.
         try
         {
             request(heldInputs);
