@@ -33,6 +33,7 @@ without its `v` prefix.
 - Keyboard requests without `options` work and use the defaults.
 - Special keys in W3C actions, such as Shift, Enter and the arrows, reach the application.
 - Pause no longer types a space.
+- Typing `€` enters the euro sign. It used to press F6 and 4.
 
 ## 2026.12.29.50
 

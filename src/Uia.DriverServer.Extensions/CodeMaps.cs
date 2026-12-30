@@ -326,6 +326,15 @@ namespace Uia.DriverServer.Extensions
         };
 
         /// <summary>
+        /// Gets the characters that are sent as text, because a supported layout has no key for them.
+        /// </summary>
+        /// <remarks>
+        /// The US English layout has no key for the euro sign, and other layouts place it on different keys. Windows
+        /// delivers a character input unchanged in every layout.
+        /// </remarks>
+        public static HashSet<string> UnicodeCharacters => ["€"];
+
+        /// <summary>
         /// Gets the virtual keys of the key names that have no single scan code.
         /// </summary>
         /// <remarks>
@@ -463,8 +472,7 @@ namespace Uia.DriverServer.Extensions
             ["W"] = (Modifier: 0x2A, ModifiedKeyCode: 0x11),  // Shift + W
             ["X"] = (Modifier: 0x2A, ModifiedKeyCode: 0x2D),  // Shift + X
             ["Y"] = (Modifier: 0x2A, ModifiedKeyCode: 0x15),  // Shift + Y
-            ["Z"] = (Modifier: 0x2A, ModifiedKeyCode: 0x2C),  // Shift + Z
-            ["€"] = (Modifier: 0x40, ModifiedKeyCode: 0x05)   // AltGr + 5
+            ["Z"] = (Modifier: 0x2A, ModifiedKeyCode: 0x2C)   // Shift + Z
         };
 
         /// <summary>

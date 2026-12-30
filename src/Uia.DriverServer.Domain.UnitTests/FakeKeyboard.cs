@@ -95,7 +95,9 @@ public sealed class FakeKeyboard
     /// Converts a keyboard input into readable text.
     /// </summary>
     /// <param name="input">The keyboard input.</param>
-    /// <returns>The scan code, or the virtual key after <c>VK</c>, and the direction.</returns>
+    /// <returns>
+    /// The scan code, the character after <c>U+</c>, or the virtual key after <c>VK</c>, and the direction.
+    /// </returns>
     public static string ConvertToText(Input input)
     {
         var keyboardInput = input.union.ki;
@@ -106,6 +108,12 @@ public sealed class FakeKeyboard
         var direction = flags.HasFlag(KeyEvent.KeyUp)
             ? "up"
             : "down";
+
+        // A character input carries its code in the place of the scan code.
+        if (flags.HasFlag(KeyEvent.Unicode))
+        {
+            return $"U+{keyboardInput.wScan:X4} {direction}";
+        }
 
         return flags.HasFlag(KeyEvent.Scancode)
             ? $"{prefix}{keyboardInput.wScan:X2} {direction}"

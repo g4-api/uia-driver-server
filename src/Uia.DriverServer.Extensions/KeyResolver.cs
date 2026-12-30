@@ -50,6 +50,17 @@ public static class KeyResolver
     /// <exception cref="InvalidInputException">The layout or the key is not supported.</exception>
     public static KeyStroke NewCharacterStroke(string key, string layout)
     {
+        // A character without a key goes to Windows as text, which works in every supported layout.
+        if (key != null && CodeMaps.UnicodeCharacters.Contains(key))
+        {
+            AssertLayout(layout);
+
+            return new KeyStroke(
+                Down: [NewUnicodeInput(key[0], isPress: true)],
+                Up: [NewUnicodeInput(key[0], isPress: false)]
+            );
+        }
+
         // A character such as "A" or "!" is typed with Shift; every other key is a plain key stroke.
         if (key == null || !CodeMaps.ModifiedKeys.TryGetValue(key, out var modifiedKey))
         {
@@ -153,6 +164,18 @@ public static class KeyResolver
         var keyEvent = KeyEvent.Scancode | direction | extension;
 
         return NewKeyboardInput(virtualKey: 0, scanCode, keyEvent);
+    }
+
+    // Creates one keyboard input that carries a character instead of a key.
+    private static Input NewUnicodeInput(char character, bool isPress)
+    {
+        var direction = isPress
+            ? KeyEvent.KeyDown
+            : KeyEvent.KeyUp;
+
+        var keyEvent = KeyEvent.Unicode | direction;
+
+        return NewKeyboardInput(virtualKey: 0, scanCode: character, keyEvent);
     }
 
     // Creates one keyboard input that identifies the key by its virtual key.

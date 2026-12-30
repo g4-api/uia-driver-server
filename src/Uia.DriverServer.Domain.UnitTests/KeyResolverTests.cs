@@ -158,6 +158,21 @@ public sealed class KeyResolverTests
         Assert.AreEqual(expected: "02 up, 2A up", actual: ConvertToText(stroke.Up));
     }
 
+    #region *** Data Set ***
+    [DataRow("en-US")]
+    [DataRow("he-IL")]
+    #endregion
+    [TestMethod(DisplayName = "Verify that the euro sign is sent as a character and presses no other key.")]
+    public void NewCharacterStrokeEuroTest(string layout)
+    {
+        // Act: resolve the euro sign, which has no key in the US English layout.
+        var stroke = KeyResolver.NewCharacterStroke(key: "€", layout);
+
+        // Assert: one character input, and no modifier.
+        Assert.AreEqual(expected: "U+20AC down", actual: ConvertToText(stroke.Down));
+        Assert.AreEqual(expected: "U+20AC up", actual: ConvertToText(stroke.Up));
+    }
+
     // Converts the inputs of a key stroke into readable text.
     private static string ConvertToText(Input[] inputs)
     {
