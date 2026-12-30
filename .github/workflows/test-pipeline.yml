@@ -47,3 +47,27 @@ jobs:
     # Step to run the unit tests that need no desktop application
     - name: Invoke Unit Tests
       run: dotnet test Uia.DriverServer.Domain.UnitTests/Uia.DriverServer.Domain.UnitTests.csproj --no-build --configuration Debug --filter "TestCategory!=LocalOnly"
+
+  # Job to build the OCR edition, which compiles code that the unit test job does not
+  build-ocr-edition:
+    name: Build OCR Edition
+    runs-on: windows-latest
+
+    steps:
+    # Step to checkout the repository
+    - name: Checkout repository
+      uses: actions/checkout@v7
+
+    # Step to setup .NET Core SDK
+    - name: Setup .NET Core SDK
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 10
+
+    # Add msbuild to PATH, because the UIAutomationClient COM reference builds only with MSBuild
+    - name: Add msbuild to PATH
+      uses: microsoft/setup-msbuild@v2
+
+    # Step to build the complete solution as the release pipeline does, including the unit tests
+    - name: Build Solution
+      run: msbuild Uia.sln /restore /t:Build /p:Configuration=Release_Emgu /p:Platform="Any CPU" /p:UseEmgu=true
