@@ -133,6 +133,8 @@ namespace Uia.DriverServer.Middlewares
                     session,
                     _jsonOptions
                 );
+
+                // Stop here when the client already has its answer
                 if (isInvalid)
                 {
                     return;

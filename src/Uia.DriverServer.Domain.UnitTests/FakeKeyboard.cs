@@ -100,8 +100,12 @@ public sealed class FakeKeyboard
     {
         var keyboardInput = input.union.ki;
         var flags = (KeyEvent)keyboardInput.dwFlags;
-        var prefix = flags.HasFlag(KeyEvent.ExtendedKey) ? "E0 " : string.Empty;
-        var direction = flags.HasFlag(KeyEvent.KeyUp) ? "up" : "down";
+        var prefix = flags.HasFlag(KeyEvent.ExtendedKey)
+            ? "E0 "
+            : string.Empty;
+        var direction = flags.HasFlag(KeyEvent.KeyUp)
+            ? "up"
+            : "down";
 
         return flags.HasFlag(KeyEvent.Scancode)
             ? $"{prefix}{keyboardInput.wScan:X2} {direction}"
@@ -111,17 +115,24 @@ public sealed class FakeKeyboard
     // Accepts the inputs up to the first refused one, as Windows does.
     private (uint NumberOfEvents, int ErrorCode) Send(Input[] inputs)
     {
-        var accepted = inputs.TakeWhile(i => !IsRefused(i)).ToArray();
+        var accepted = inputs.TakeWhile(i => !TestRefused(i)).ToArray();
+
+        // Record a call only when Windows took something from it.
         if (accepted.Length > 0)
         {
             Calls.Add(accepted);
         }
 
-        return ((uint)accepted.Length, accepted.Length == inputs.Length ? 0 : 5);
+        // Report "access denied" for a refused input.
+        var errorCode = accepted.Length == inputs.Length
+            ? 0
+            : 5;
+
+        return ((uint)accepted.Length, errorCode);
     }
 
     // Tells whether the test asked to refuse this input.
-    private bool IsRefused(Input input)
+    private bool TestRefused(Input input)
     {
         var isRelease = ((KeyEvent)input.union.ki.dwFlags).HasFlag(KeyEvent.KeyUp);
 

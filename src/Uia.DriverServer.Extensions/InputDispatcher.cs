@@ -76,7 +76,7 @@ public sealed class InputDispatcher(
     /// Waits as part of a request.
     /// </summary>
     /// <param name="milliseconds">The time to wait; <c>0</c> returns at once.</param>
-    public void Pause(int milliseconds)
+    public void Wait(int milliseconds)
     {
         if (milliseconds > 0)
         {
@@ -89,7 +89,7 @@ public sealed class InputDispatcher(
     /// </summary>
     /// <param name="heldInputs">The releases of the held keys and buttons; each is removed once Windows accepts it.</param>
     /// <exception cref="NativeInputException">Windows refused a release, so a key or a button can still be down.</exception>
-    public void Release(List<Input> heldInputs)
+    public void ResetHeldInputs(List<Input> heldInputs)
     {
         if (heldInputs.Count > 0)
         {
@@ -111,6 +111,7 @@ public sealed class InputDispatcher(
         // Windows normally accepts all inputs in the first call. Send only the rest again, so no key is pressed twice.
         for (var attempt = 0; attempt < MaxAttempts && sent < inputs.Length; attempt++)
         {
+            // Give Windows a moment before another try.
             if (attempt > 0)
             {
                 pause(HoldTime);
@@ -128,6 +129,7 @@ public sealed class InputDispatcher(
             sent += (int)numberOfEvents;
         }
 
+        // Stop here when Windows took everything; anything else is a failure the caller must see.
         if (sent == inputs.Length)
         {
             return;
@@ -151,15 +153,19 @@ public sealed class InputDispatcher(
             ? [[.. keys.SelectMany(i => i.Down)]]
             : [.. keys.Select(i => i.Down)];
 
+        // Hold every key until the last press, then release them all.
+        var pressTime = delay == 0
+            ? HoldTime
+            : delay;
         InvokeWithRelease(heldInputs =>
         {
             foreach (var press in presses)
             {
                 Send(press, heldInputs);
-                pause(delay == 0 ? HoldTime : delay);
+                pause(pressTime);
             }
 
-            Release(heldInputs);
+            ResetHeldInputs(heldInputs);
         });
     }
 
@@ -171,6 +177,7 @@ public sealed class InputDispatcher(
     /// <exception cref="NativeInputException">Windows did not accept every input; the pressed keys are released.</exception>
     public void SendKeys(IReadOnlyList<KeyStroke> keys, int delay)
     {
+        // Finish each key before the next one, so no two keys overlap.
         InvokeWithRelease(heldInputs =>
         {
             foreach (var key in keys)
@@ -178,7 +185,7 @@ public sealed class InputDispatcher(
                 Send(key.Down, heldInputs);
                 pause(HoldTime);
                 Send(key.Up, heldInputs);
-                Pause(delay);
+                Wait(delay);
             }
         });
     }
@@ -225,8 +232,9 @@ public sealed class InputDispatcher(
 
     // Tells whether two inputs address the same key or button in the same direction.
     // The mouse position is left out, because a button is often released where the mouse moved to.
-    private static bool IsSameInput(Input left, Input right)
+    private static bool TestSameInput(Input left, Input right)
     {
+        // A key and a button never match.
         if (left.type != right.type)
         {
             return false;
@@ -242,7 +250,7 @@ public sealed class InputDispatcher(
     private static void UpdateHeldInputs(List<Input> heldInputs, Input input)
     {
         // A release ends the hold of its key or button.
-        var index = heldInputs.FindLastIndex(i => IsSameInput(left: i, right: input));
+        var index = heldInputs.FindLastIndex(i => TestSameInput(left: i, right: input));
         if (index >= 0)
         {
             heldInputs.RemoveAt(index);
@@ -252,8 +260,8 @@ public sealed class InputDispatcher(
 
         // A press starts a hold, unless the key is already held and this is a repeat.
         var release = GetRelease(input);
-        var isPress = release != null && !IsSameInput(left: release.Value, right: input);
-        if (isPress && !heldInputs.Exists(i => IsSameInput(left: i, right: release.Value)))
+        var isPress = release != null && !TestSameInput(left: release.Value, right: input);
+        if (isPress && !heldInputs.Exists(i => TestSameInput(left: i, right: release.Value)))
         {
             heldInputs.Add(release.Value);
         }
@@ -273,7 +281,7 @@ public sealed class InputDispatcher(
             // Keep the first failure as the cause; report a failed cleanup with it, because a stuck key matters more.
             try
             {
-                Release(heldInputs);
+                ResetHeldInputs(heldInputs);
             }
             catch (NativeInputException)
             {

@@ -36,7 +36,7 @@ namespace Uia.DriverServer.Controllers
             500,
             "Windows did not accept every release, so a key or a button can still be down."
         )]
-        public IActionResult ReleaseActions([SwaggerParameter(Description = "The unique identifier for the session.")] string session)
+        public IActionResult ResetActions([SwaggerParameter(Description = "The unique identifier for the session.")] string session)
         {
             // Get the session model using the domain's session repository
             var sessionModel = _domain.SessionsRepository.GetSession(session).Session;
@@ -48,7 +48,7 @@ namespace Uia.DriverServer.Controllers
             }
 
             // Release the keys and buttons the session still holds
-            _domain.ActionsRepository.ReleaseActions(sessionModel);
+            _domain.ActionsRepository.ResetActions(sessionModel);
 
             // Return an OK response indicating nothing is held
             return new JsonResult(new WebDriverResponseModel())

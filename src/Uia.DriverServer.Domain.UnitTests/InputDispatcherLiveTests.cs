@@ -33,7 +33,7 @@ public sealed class InputDispatcherLiveTests
             pause: milliseconds =>
             {
                 Thread.Sleep(milliseconds);
-                isHeldTogether |= IsDown(LeftShift) && IsDown(RightShift);
+                isHeldTogether |= TestDown(LeftShift) && TestDown(RightShift);
             }
         );
 
@@ -66,7 +66,7 @@ public sealed class InputDispatcherLiveTests
             pause: _ =>
             {
                 Thread.Sleep(1);
-                isPressed |= IsDown(LeftShift);
+                isPressed |= TestDown(LeftShift);
             }
         );
 
@@ -92,7 +92,14 @@ public sealed class InputDispatcherLiveTests
             [
                 new ActionsModel.ActionModel
                 {
-                    Actions = [new Dictionary<string, object> { ["type"] = "keyDown", ["value"] = "\uE008" }]
+                    Actions =
+                    [
+                        new Dictionary<string, object>
+                        {
+                            ["type"] = "keyDown",
+                            ["value"] = "\uE008"
+                        }
+                    ]
                 }
             ]
         };
@@ -101,12 +108,12 @@ public sealed class InputDispatcherLiveTests
         {
             // Act: press the key; it stays down after the request, as the W3C specification defines.
             repository.SendActions(session, actions);
-            Assert.IsTrue(IsDown(LeftShift));
+            Assert.IsTrue(TestDown(LeftShift));
         }
         finally
         {
             // Release it through the driver, which also cleans up after a failed assertion.
-            repository.ReleaseActions(session);
+            repository.ResetActions(session);
         }
 
         // Assert: Windows sees the key as released.
@@ -119,8 +126,8 @@ public sealed class InputDispatcherLiveTests
         // Give Windows a moment to apply the last input.
         Thread.Sleep(20);
 
-        Assert.IsFalse(IsDown(LeftShift));
-        Assert.IsFalse(IsDown(RightShift));
+        Assert.IsFalse(TestDown(LeftShift));
+        Assert.IsFalse(TestDown(RightShift));
     }
 
     // Reads the current state of a key from Windows.
@@ -128,7 +135,7 @@ public sealed class InputDispatcherLiveTests
     private static extern short GetAsyncKeyState(int vKey);
 
     // Tells whether Windows sees a key as down; the highest bit carries the current state.
-    private static bool IsDown(int virtualKey)
+    private static bool TestDown(int virtualKey)
     {
         return (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
     }

@@ -603,6 +603,7 @@ namespace Uia.DriverServer.Marshals
                 ? 0
                 : GetWindowThreadProcessId(foregroundWindow, IntPtr.Zero);
 
+            // Give no answer when the layout is not installed or no window is in front.
             if (keyboardLayout == IntPtr.Zero || threadId == 0)
             {
                 return (IsConfirmed: false, IsMismatch: false);
@@ -624,6 +625,7 @@ namespace Uia.DriverServer.Marshals
                 Thread.Sleep(interval);
                 activeLayout = GetKeyboardLayout(threadId);
 
+                // Return as soon as the window changed.
                 if (activeLayout == keyboardLayout)
                 {
                     return (IsConfirmed: true, IsMismatch: false);

@@ -14,6 +14,12 @@ public class NativeInputException : Exception
     /// <summary>
     /// Initializes a new instance of the <see cref="NativeInputException"/> class.
     /// </summary>
+    public NativeInputException()
+    { }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="NativeInputException"/> class with an explanation.
+    /// </summary>
     /// <param name="message">What Windows refused and how far the request came.</param>
     public NativeInputException(string message)
         : base(message)

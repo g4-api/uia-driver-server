@@ -300,6 +300,7 @@ namespace Uia.DriverServer.Domain
             {
                 SwitchLayout(layout);
 
+                // Hold the keys together for a shortcut, or press them one after another.
                 if (options.StickyKeys)
                 {
                     _inputDispatcher.SendChord(keys, delay);
@@ -316,6 +317,7 @@ namespace Uia.DriverServer.Domain
             // Rejects a pause that never ends or that blocks the keyboard for too long.
             static void AssertDelay(int delay)
             {
+                // Accept no pause and any pause up to the limit.
                 if (delay is >= 0 and <= User32KeyboardInputOptions.MaxDelay)
                 {
                     return;
@@ -330,6 +332,7 @@ namespace Uia.DriverServer.Domain
             // layout of a console window; a window known to use another language does not, because it types other letters.
             void SwitchLayout(string layout)
             {
+                // Go on unless the window is known to use another language.
                 var (_, isMismatch) = _inputDispatcher.SwitchLayout(layout);
                 if (!isMismatch)
                 {

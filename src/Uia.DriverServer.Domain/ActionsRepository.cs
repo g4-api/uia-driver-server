@@ -38,9 +38,9 @@ namespace Uia.DriverServer.Domain
         private readonly InputDispatcher _inputDispatcher = inputDispatcher;
 
         /// <inheritdoc />
-        public void ReleaseActions(UiaSessionResponseModel session)
+        public void ResetActions(UiaSessionResponseModel session)
         {
-            InputDispatcher.InvokeExclusive(() => _inputDispatcher.Release(s_heldInputs.GetOrCreateValue(session)));
+            InputDispatcher.InvokeExclusive(() => _inputDispatcher.ResetHeldInputs(s_heldInputs.GetOrCreateValue(session)));
         }
 
         /// <inheritdoc />
@@ -63,13 +63,14 @@ namespace Uia.DriverServer.Domain
                         .Select(i => i[tick])
                         .ToArray();
 
+                    // Run the actions of the tick in the order of their sources.
                     foreach (var step in steps)
                     {
                         step.Invoke?.Invoke();
                     }
 
                     // The tick lasts as long as its longest pause, which all sources share.
-                    _inputDispatcher.Pause(steps.Max(i => i.Duration));
+                    _inputDispatcher.Wait(steps.Max(i => i.Duration));
                 }
             });
         }
@@ -102,6 +103,7 @@ namespace Uia.DriverServer.Domain
         // Reads the pointer button of an action.
         private static int GetButton(Dictionary<string, object> action)
         {
+            // Read the button number; the name of the button is not part of the W3C format.
             var value = GetValue(action, name: "button");
             if (int.TryParse(value, out var button))
             {
@@ -121,6 +123,7 @@ namespace Uia.DriverServer.Domain
                 return 0;
             }
 
+            // Accept any length of time, but no negative one.
             if (int.TryParse($"{value}", out var duration) && duration >= 0)
             {
                 return duration;
@@ -139,16 +142,14 @@ namespace Uia.DriverServer.Domain
         // Moves the cursor to the specified coordinates.
         private static void MovePointer(
             UiaSessionResponseModel session,
-            Dictionary<string,
-            object> action
+            Dictionary<string, object> action
         )
         {
             // Determines the new point coordinates based on the origin and the action.
             static (int X, int Y) NewPoint(
                 string origin,
                 UiaSessionResponseModel session,
-                Dictionary<string,
-                object> action
+                Dictionary<string, object> action
             )
             {
                 // Check if the origin is an element identifier
@@ -231,8 +232,7 @@ namespace Uia.DriverServer.Domain
         // Nothing runs here. The pointer position is read later, because an earlier action can move the pointer.
         private (Action Invoke, int Duration) NewStep(
             UiaSessionResponseModel session,
-            Dictionary<string,
-            object> action
+            Dictionary<string, object> action
         )
         {
             // Read the type without letter case, as the driver always did.
@@ -267,7 +267,9 @@ namespace Uia.DriverServer.Domain
             {
                 var key = GetValue(action, name: "value");
                 var stroke = KeyResolver.NewCharacterStroke(key, session.KeyboardLayout);
-                var inputs = isPress ? stroke.Down : stroke.Up;
+                var inputs = isPress
+                    ? stroke.Down
+                    : stroke.Up;
 
                 return () => SendInputs(session, inputs);
             }
@@ -279,7 +281,7 @@ namespace Uia.DriverServer.Domain
             _inputDispatcher.Send(inputs, s_heldInputs.GetOrCreateValue(session));
 
             // Give the application a moment to read the input before the next one, as between typed keys.
-            _inputDispatcher.Pause(InputDispatcher.HoldTime);
+            _inputDispatcher.Wait(InputDispatcher.HoldTime);
         }
     }
 }

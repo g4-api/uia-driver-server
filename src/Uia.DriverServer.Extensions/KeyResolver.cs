@@ -117,6 +117,7 @@ public static class KeyResolver
     // Any other key is already a name; a missing key becomes an empty name, which no map contains.
     private static string ConvertToKeyName(string key)
     {
+        // Name nothing when the key is missing.
         if (string.IsNullOrEmpty(key))
         {
             return string.Empty;
@@ -132,7 +133,9 @@ public static class KeyResolver
             CultureInfo.InvariantCulture,
             out code
         );
-        var token = isToken ? $"{(char)code}" : key;
+        var token = isToken
+            ? $"{(char)code}"
+            : key;
 
         return CodeMaps.WebDriverKeys.GetValueOrDefault(token, defaultValue: key);
     }
@@ -141,9 +144,12 @@ public static class KeyResolver
     private static Input NewScanCodeInput(ushort scanCode, bool isExtended, bool isPress)
     {
         // Combine the direction with the extended flag, which tells an arrow key from a keypad digit.
-        var direction = isPress ? KeyEvent.KeyDown : KeyEvent.KeyUp;
-        var extension = isExtended ? KeyEvent.ExtendedKey : KeyEvent.KeyDown;
-
+        var direction = isPress
+            ? KeyEvent.KeyDown
+            : KeyEvent.KeyUp;
+        var extension = isExtended
+            ? KeyEvent.ExtendedKey
+            : KeyEvent.KeyDown;
         var keyEvent = KeyEvent.Scancode | direction | extension;
 
         return NewKeyboardInput(virtualKey: 0, scanCode, keyEvent);
@@ -152,7 +158,9 @@ public static class KeyResolver
     // Creates one keyboard input that identifies the key by its virtual key.
     private static Input NewVirtualKeyInput(ushort virtualKey, bool isPress)
     {
-        var keyEvent = isPress ? KeyEvent.KeyDown : KeyEvent.KeyUp;
+        var keyEvent = isPress
+            ? KeyEvent.KeyDown
+            : KeyEvent.KeyUp;
 
         return NewKeyboardInput(virtualKey, scanCode: 0, keyEvent);
     }

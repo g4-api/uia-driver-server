@@ -75,13 +75,14 @@ public sealed class ErrorHandlingMiddlewareTests
     public async Task InvokeValidationTest()
     {
         // Act: run a request that model validation rejects.
-        var (statusCode, body) = await InvokeAsync(session: "known", next: context =>
+        const string details = """{"errors":{"ScanCodes":["The ScanCodes field is required."]}}""";
+        RequestDelegate next = context =>
         {
-            const string details = """{"errors":{"ScanCodes":["The ScanCodes field is required."]}}""";
             context.Response.StatusCode = 400;
 
             return context.Response.WriteAsync(details);
-        });
+        };
+        var (statusCode, body) = await InvokeAsync(session: "known", next);
 
         // Assert: the client sees a rejection that names the field.
         Assert.AreEqual(expected: 400, actual: statusCode);

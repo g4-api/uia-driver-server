@@ -17,7 +17,7 @@ namespace Uia.DriverServer.Domain
         /// </summary>
         /// <param name="session">The session model containing session details.</param>
         /// <exception cref="NativeInputException">Windows refused a release, so a key or a button can still be down.</exception>
-        void ReleaseActions(UiaSessionResponseModel session);
+        void ResetActions(UiaSessionResponseModel session);
 
         /// <summary>
         /// Sends a series of actions to the system based on the provided session and actions model.

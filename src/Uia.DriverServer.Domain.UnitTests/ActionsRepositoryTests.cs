@@ -29,8 +29,8 @@ public sealed class ActionsRepositoryTests
         keyboard.Calls.Clear();
 
         // Act: release twice.
-        repository.ReleaseActions(session);
-        repository.ReleaseActions(session);
+        repository.ResetActions(session);
+        repository.ResetActions(session);
 
         // Assert: Shift is released before Ctrl, and the second request finds nothing to release.
         keyboard.AssertKeys("2A up", "1D up");
@@ -92,10 +92,15 @@ public sealed class ActionsRepositoryTests
             new() { ["value"] = "a" },
             new() { ["type"] = "keyDown" },
             new() { ["type"] = "pointerDown" },
-            new() { ["type"] = "pause", ["duration"] = -1 },
+            new()
+            {
+                ["type"] = "pause",
+                ["duration"] = -1
+            },
             NewKey("keyDown", "ArrowUp")
         ];
 
+        // Check each problem on a keyboard of its own.
         foreach (var problem in problems)
         {
             var keyboard = new FakeKeyboard();
