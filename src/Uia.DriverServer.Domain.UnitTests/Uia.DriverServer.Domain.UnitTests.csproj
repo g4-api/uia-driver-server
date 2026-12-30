@@ -30,6 +30,7 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\Uia.DriverServer.Domain\Uia.DriverServer.Domain.csproj" />
+		<ProjectReference Include="..\Uia.DriverServer\Uia.DriverServer.csproj" />
 	</ItemGroup>
 
 </Project>

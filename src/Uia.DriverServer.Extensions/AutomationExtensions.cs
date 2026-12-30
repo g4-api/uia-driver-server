@@ -141,179 +141,6 @@ namespace Uia.DriverServer.Extensions
         }
 
         /// <summary>
-        /// Converts a ushort input into an <see cref="Input"/> object using the en-US keyboard layout and key event flags.
-        /// </summary>
-        /// <param name="keyCode">The key code to be converted.</param>
-        /// <param name="keyboardEvents">The key event(s) to associate with the input (for example, <see cref="KeyEvent.KeyDown"/> or <see cref="KeyEvent.KeyUp"/>).</param>
-        /// <returns>An <see cref="Input"/> object representing the specified key code and keyboard event.</returns>
-        public static Input ConvertToInput(this ushort keyCode, KeyEvent keyboardEvents)
-        {
-            // Create a new Input object using the specified key code and keyboard event
-            return NewKeyboardInput(keyCode, keyboardEvents);
-        }
-
-        /// <summary>
-        /// Converts a string input into an <see cref="Input"/> object using the specified keyboard layout and key event flags.
-        /// </summary>
-        /// <param name="input">The key input as a string.</param>
-        /// <param name="keyboardLayout">The identifier of the keyboard layout to use (e.g., "en-US", "he-IL").</param>
-        /// <param name="keyboardEvents">The key event(s) to associate with the input (for example, <see cref="KeyEvent.KeyDown"/> or <see cref="KeyEvent.KeyUp"/>).</param>
-        /// <returns>An <see cref="Input"/> object representing the converted key input with the associated keyboard events.</returns>
-        public static Input ConvertToInput(this string input, string keyboardLayout, KeyEvent keyboardEvents)
-        {
-            // Retrieve the keyboard layout mapping dictionary for the specified layout.
-            var keyboardLayoutMap = CodeMaps.GetLayoutMap(keyboardLayout);
-
-            // Define a default value in case the key is not found in the layout map.
-            const ushort defaultValue = 0x00;
-
-            // Attempt to retrieve the scan code corresponding to the provided input key.
-            // If the key does not exist in the map, the default value (0x00) is returned.
-            var keyCode = keyboardLayoutMap.GetValueOrDefault(key: input, defaultValue);
-
-            // Create and return a new keyboard input using the resolved key code and specified keyboard events.
-            return NewKeyboardInput(keyCode, keyboardEvents);
-        }
-
-        /// <summary>
-        /// Converts a key name into a single scan-code keyboard input for the specified keyboard layout.
-        /// </summary>
-        /// <param name="key">The key name to convert (e.g., "Up", "Ctrl", "A").</param>
-        /// <param name="keyboardLayout">The identifier of the keyboard layout to use (e.g., "en-US", "he-IL").</param>
-        /// <param name="keyboardEvent">
-        /// The key event to send (<see cref="KeyEvent.KeyDown"/> or <see cref="KeyEvent.KeyUp"/>).
-        /// </param>
-        /// <returns>
-        /// An <see cref="Input"/> that carries the scan-code flag and, for extended keys, the extended-key flag.
-        /// </returns>
-        /// <remarks>
-        /// Sticky key sequences use this conversion so each key can be pressed and later released on its own.
-        /// An unknown key name resolves to <see cref="ushort.MaxValue"/>, matching
-        /// <see cref="GetScanCode(string, string)"/>.
-        /// </remarks>
-        public static Input ConvertToScanCodeInput(this string key, string keyboardLayout, KeyEvent keyboardEvent)
-        {
-            // Resolve the scan code for the key name in the requested layout.
-            var scanCode = key.GetScanCode(layout: keyboardLayout);
-
-            // Build the input with the scan-code flag and, for navigation and system keys, the extended-key flag.
-            return NewKeyboardInput(scanCode, NewScanCodeKeyEvent(key, keyboardEvent));
-        }
-
-        /// <summary>
-        /// Converts a string input into a sequence of keyboard input events.
-        /// </summary>
-        /// <param name="input">The string input to be converted.</param>
-        /// <param name="keyboardEvent">The keyboard event type (KeyDown, KeyUp, etc.).</param>
-        /// <returns>An IEnumerable of <see cref="Input"/> representing the keyboard input events.</returns>
-        public static IEnumerable<Input> ConvertToInputs(this string input, KeyEvent keyboardEvent)
-        {
-            // Call the overloaded ConvertToInputs method with the default keyboard layout.
-            return ConvertToInputs(input, keyboardLayout: "en-US", keyboardEvent);
-        }
-
-        /// <summary>
-        /// Converts a string input into a sequence of keyboard input events.
-        /// </summary>
-        /// <param name="input">The string input to be converted.</param>
-        /// <param name="keyboardLayout">The keyboard layout to use for the conversion.</param>
-        /// <param name="keyboardEvent">The keyboard event type (KeyDown, KeyUp, etc.).</param>
-        /// <returns>An IEnumerable of <see cref="Input"/> representing the keyboard input events.</returns>
-        public static IEnumerable<Input> ConvertToInputs(this string input, string keyboardLayout, KeyEvent keyboardEvent)
-        {
-            // Check if the input represents a modified key (e.g., Shift + key).
-            var (modified, modifier, keyCode) = ConfirmModifiedKey(input);
-
-            // If the key was found and modified, return the keyboard input events
-            // for the modified key combination.
-            if (modified)
-            {
-                // Return the keyboard input events for the modified key combination.
-                return NewKeyboardInput(modifier, keyCode, keyboardEvent);
-            }
-
-            // Get the layout map for the specified keyboard layout.
-            var keyboardLayoutMap = CodeMaps.GetLayoutMap(keyboardLayout);
-
-            // Check if the input is a single key in the scan code map.
-            if (keyboardLayoutMap.TryGetValue(input, out ushort keyCodeOut))
-            {
-                // Return the keyboard input events for the key using the scan code, flagged as extended when required.
-                return [NewKeyboardInput(keyCode: keyCodeOut, NewScanCodeKeyEvent(key: input, keyboardEvent))];
-            }
-
-            // If the key was not found, no action will be taken.
-            return [];
-        }
-
-        /// <summary>
-        /// Converts a string input into a sequence of keyboard input events.
-        /// </summary>
-        /// <param name="input">The string input to convert.</param>
-        /// <returns>A sequence of <see cref="Input"/> structures representing the keyboard input events.</returns>
-        public static IEnumerable<Input> ConvertToInputs(this string input)
-        {
-            // Call the overloaded ConvertToInputs method with the default keyboard layout.
-            return ConvertToInputs(input, keyboardLayout: "en-US");
-        }
-
-        /// <summary>
-        /// Converts a string input into a sequence of keyboard input events.
-        /// </summary>
-        /// <param name="input">The string input to convert.</param>
-        /// <param name="keyboardLayout">The keyboard layout to use for the conversion.</param>
-        /// <returns>A sequence of <see cref="Input"/> structures representing the keyboard input events.</returns>
-        public static IEnumerable<Input> ConvertToInputs(this string input, string keyboardLayout)
-        {
-            // Check if the input is a functional key in the scan code map.
-            if (CodeMaps.NonAlphabeticCodeMap.TryGetValue(input, out ushort value))
-            {
-                // Return the key down and key up events for the key, flagged as extended when required.
-                return
-                [
-                    NewKeyboardInput(keyCode: value, NewScanCodeKeyEvent(key: input, KeyEvent.KeyDown)),
-                    NewKeyboardInput(keyCode: value, NewScanCodeKeyEvent(key: input, KeyEvent.KeyUp))
-                ];
-            }
-
-            // Initialize a list to store the input events.
-            var inputs = new List<Input>();
-
-            // Get the layout map for the specified keyboard layout.
-            var keyboardLayoutMap = CodeMaps.GetLayoutMap(keyboardLayout);
-
-            // Iterate over each character in the input string.
-            foreach (var character in input)
-            {
-                // Check if the character is a modified key (e.g., Shift + key).
-                var (modified, modifier, keyCode) = ConfirmModifiedKey(input: $"{character}");
-
-                // If the key was found and modified, add the keyboard input events for the modified key combination.
-                if (modified)
-                {
-                    // Add the modified key input events to the list.
-                    inputs.AddRange(NewKeyboardInput(modifier, keyCode));
-                    continue;
-                }
-
-                // Get the scan code for the character.
-                var wScan = keyboardLayoutMap.ContainsKey($"{character}")
-                    ? keyboardLayoutMap[$"{character}"]
-                    : (ushort)0x00;
-
-                // Add the key down and key up events for the character to the list.
-                inputs.AddRange(
-                [
-                    NewKeyboardInput(wScan, KeyEvent.KeyDown | KeyEvent.Scancode),
-                    NewKeyboardInput(wScan, KeyEvent.KeyUp | KeyEvent.Scancode)
-                ]);
-            }
-
-            // Return the list of input events.
-            return inputs;
-        }
-
-        /// <summary>
         /// Converts a string representation of a tree scope to a corresponding <see cref="TreeScope"/> value.
         /// </summary>
         /// <param name="treeScope">The string representation of the tree scope.</param>
@@ -806,17 +633,6 @@ namespace Uia.DriverServer.Extensions
         }
 
         /// <summary>
-        /// Gets the scan code for the specified key.
-        /// </summary>
-        /// <param name="key">The key to get the scan code for.</param>
-        /// <returns>The scan code for the key if it exists in the map; otherwise, <see cref="ushort.MaxValue"/>.</returns>
-        public static ushort GetKeyCode(this string key)
-        {
-            // Try to get the scan code from the map. If the key is found, return the scan code; otherwise, return ushort.MaxValue.
-            return CodeMaps.EnUnitedStatesCodeMap.TryGetValue(key, out ushort keyCode) ? keyCode : ushort.MaxValue;
-        }
-
-        /// <summary>
         /// Retrieves the bounding rectangle of the specified UI Automation element.
         /// </summary>
         /// <param name="element">The UI Automation element from which to retrieve the bounding rectangle.</param>
@@ -852,36 +668,6 @@ namespace Uia.DriverServer.Extensions
 
             // Return the value of the "id" attribute of the selected element, or null if the element is not found.
             return xmlElement?.Attribute("id").Value;
-        }
-
-        /// <summary>
-        /// Retrieves the scan code for the specified key using the default "en-US" keyboard layout.
-        /// </summary>
-        /// <param name="key">The key for which to retrieve the scan code.</param>
-        /// <returns>The scan code associated with the key if found; otherwise, <see cref="ushort.MaxValue"/>.</returns>
-        public static ushort GetScanCode(this string key)
-        {
-            // Delegate to the overload that accepts a keyboard layout, using "en-US" as the default.
-            return GetScanCode(key, layout: "en-US");
-        }
-
-        /// <summary>
-        /// Retrieves the scan code for the specified key using the provided keyboard layout.
-        /// </summary>
-        /// <param name="key">The key for which to retrieve the scan code.</param>
-        /// <param name="layout">The keyboard layout identifier (e.g., "en-US", "he-IL").</param>
-        /// <returns>The scan code associated with the key if found; otherwise, <see cref="ushort.MaxValue"/>.</returns>
-        public static ushort GetScanCode(this string key, string layout)
-        {
-            // Retrieve the scan code mapping dictionary from the found property.
-            // If no property matches, fall back to the default US English code map.
-            var map = CodeMaps.GetLayoutMap(layout);
-
-            // Attempt to get the scan code for the specified key from the mapping dictionary.
-            var isCodes = map.TryGetValue(key, out ushort code);
-
-            // Return the found scan code; if not found, return ushort.MaxValue as an error indicator.
-            return isCodes ? code : ushort.MaxValue;
         }
 
         /// <summary>
@@ -1260,63 +1046,6 @@ namespace Uia.DriverServer.Extensions
         }
 
         /// <summary>
-        /// Sends an array of input events to the system and retrieves the number of events sent and the error code.
-        /// </summary>
-        /// <param name="_">An instance of <see cref="CUIAutomation8"/> (unused).</param>
-        /// <param name="inputs">An array of <see cref="Input"/> structures representing the input events to be sent.</param>
-        /// <returns>
-        /// A tuple containing the number of events successfully inserted into the input stream and the last Win32 error code.
-        /// </returns>
-        public static (uint NumberOfEvents, int ErrorCode) SendInputs(this CUIAutomation8 _, params Input[] inputs)
-        {
-            return SendInputs(_, millisecondsTimeout: 10, inputs);
-        }
-
-        /// <summary>
-        /// Sends an array of input events to the system and retrieves the number of events sent and the error code.
-        /// </summary>
-        /// <param name="_">An instance of <see cref="CUIAutomation8"/> (unused).</param>
-        /// <param name="millisecondsTimeout">The time interval in milliseconds between sending each input event.</param>
-        /// <param name="inputs">An array of <see cref="Input"/> structures representing the input events to be sent.</param>
-        /// <returns>
-        /// A tuple containing the number of events successfully inserted into the input stream and the last Win32 error code.
-        /// </returns>
-        public static (uint NumberOfEvents, int ErrorCode) SendInputs(this CUIAutomation8 _, int millisecondsTimeout, params Input[] inputs)
-        {
-            // Initialize the number of events to 0.
-            uint numberOfEvents = 0;
-
-            // Send the array of input events to the system.
-            foreach (var input in inputs)
-            {
-                // Set the timeout to 5 seconds from the current time.
-                var timeout = DateTime.Now.AddSeconds(5);
-
-                // Initialize the result to 0.
-                uint result;
-
-                // Attempt to send the input event until it is successfully inserted into the input stream.
-                do
-                {
-                    // Send the input event to the system.
-                    result = User32.SendInput(input);
-
-                    // Wait for the specified time interval before sending the next input event.
-                    Thread.Sleep(millisecondsTimeout);
-                } while (result == 0 && DateTime.Now < timeout);
-
-                // Increment the number of events successfully inserted into the input stream.
-                numberOfEvents++;
-            }
-
-            // Retrieve the last Win32 error code.
-            var errorCode = Marshal.GetLastWin32Error();
-
-            // Return the number of events and the error code as a tuple.
-            return (numberOfEvents, errorCode);
-        }
-
-        /// <summary>
         /// Sends the specified text to the UI Automation element.
         /// </summary>
         /// <param name="element">The <see cref="IUIAutomationElement"/> to send the text to.</param>
@@ -1367,29 +1096,21 @@ namespace Uia.DriverServer.Extensions
         /// <param name="_">An instance of <see cref="CUIAutomation8"/> (unused).</param>
         /// <param name="modifier">The modifier key to use (e.g., "Ctrl", "Alt", "Shift").</param>
         /// <param name="key">The key to press along with the modifier.</param>
+        /// <exception cref="InvalidInputException">The driver does not know one of the keys.</exception>
+        /// <exception cref="NativeInputException">Windows did not accept every input; the pressed keys are released.</exception>
         public static void SendModifiedKey(this CUIAutomation8 _, string modifier, string key)
         {
-            // Gets the scan code for the specified key.
-            static ushort GetKeyCode(string key)
-            {
-                // Return the scan code if found, otherwise return 0x00.
-                return CodeMaps.EnUnitedStatesCodeMap.TryGetValue(key, out ushort keyCode) ? keyCode : (ushort)0x00;
-            }
+            // Resolve both keys before the first press, so an unknown name leaves the keyboard untouched.
+            const string layout = User32KeyboardInputOptions.KeyboardLayouts.EnglishUnitedStates;
+            KeyStroke[] keys =
+            [
+                KeyResolver.NewKeyStroke(modifier, layout),
+                KeyResolver.NewKeyStroke(key, layout)
+            ];
 
-            // Get the scan code for the modifier key.
-            var modifierCode = GetKeyCode(modifier);
-
-            // Get the scan code for the main key.
-            var keyCode = GetKeyCode(key);
-
-            // Create the input structure for the modified key press.
-            var inputs = NewKeyboardInput(modifierCode, keyCode);
-
-            // Send the input to the system.
-            User32.SendInput(inputs);
-
-            // Retrieve the last Win32 error code.
-            Marshal.GetLastWin32Error();
+            // Hold the modifier during the key press, without a pause between them.
+            var dispatcher = InputDispatcher.Default;
+            InputDispatcher.InvokeExclusive(() => dispatcher.SendChord(keys, delay: 0));
         }
 
         /// <summary>
@@ -1654,26 +1375,6 @@ namespace Uia.DriverServer.Extensions
 
             // Return the updated session.
             return session;
-        }
-
-        // Confirms if a key is a modified key and returns the modifier and key code.
-        private static (bool Modified, ushort Modifier, ushort KeyCode) ConfirmModifiedKey(string input)
-        {
-            // Check if the input key is in the list of modified keys.
-            var isModified = CodeMaps.ModifiedKeys.ContainsKey(input);
-
-            // Get the modifier and modified key code if the key is modified, otherwise set to 0x00.
-            var modifier = isModified
-                ? CodeMaps.ModifiedKeys[input].Modifier
-                : (ushort)0x00;
-
-            // Get the modified key code if the key is modified, otherwise set to 0x00.
-            var modifiedKeyCode = isModified
-                ? CodeMaps.ModifiedKeys[input].ModifiedKeyCode
-                : (ushort)0x00;
-
-            // Return the results as a tuple.
-            return (isModified, modifier, modifiedKeyCode);
         }
 
         // Gets a clickable point on the UI Automation element based on the specified alignment, offsets, and scale ratio.
@@ -2006,88 +1707,6 @@ namespace Uia.DriverServer.Extensions
                 throw e.GetBaseException();
             }
         }
-
-        // Creates a sequence of keyboard input events for pressing and releasing a key with a modifier (e.g., Shift + key).
-        private static Input[] NewKeyboardInput(ushort modifierKeyCode, ushort keyCode) =>
-        [
-            // Press the modifier key down.
-            NewKeyboardInput(modifierKeyCode, KeyEvent.KeyDown | KeyEvent.Scancode),
-
-            // Press the main key down.
-            NewKeyboardInput(keyCode, KeyEvent.KeyDown | KeyEvent.Scancode),
-
-            // Release the main key.
-            NewKeyboardInput(keyCode, KeyEvent.KeyUp | KeyEvent.Scancode),
-
-            // Release the modifier key.
-            NewKeyboardInput(modifierKeyCode, KeyEvent.KeyUp | KeyEvent.Scancode),
-        ];
-
-        // Creates a sequence of keyboard input events for pressing and releasing a key with a modifier (e.g., Shift + key).
-        private static Input[] NewKeyboardInput(ushort modifierKeyCode, ushort keyCode, KeyEvent keyboardEvent)
-        {
-            // Check if the event type is KeyDown.
-            if (keyboardEvent == KeyEvent.KeyDown)
-            {
-                return
-                [
-                    // Press the modifier key down.
-                    NewKeyboardInput(modifierKeyCode, keyboardEvent | KeyEvent.Scancode),
-
-                    // Press the main key down.
-                    NewKeyboardInput(keyCode, keyboardEvent | KeyEvent.Scancode)
-                ];
-            }
-            // Check if the event type is KeyUp
-            else if (keyboardEvent == KeyEvent.KeyUp)
-            {
-                return
-                [
-                    // Release the main key.
-                    NewKeyboardInput(keyCode, keyboardEvent | KeyEvent.Scancode),
-
-                    // Release the modifier key.
-                    NewKeyboardInput(modifierKeyCode, keyboardEvent | KeyEvent.Scancode)
-                ];
-            }
-
-            // If the event type is not KeyDown or KeyUp, return an empty array.
-            return [];
-        }
-
-        // Combines a key down or key up event with the scan-code flag and, for extended keys, the extended-key flag.
-        // The flag is decided by key name because the numeric keypad tokens share scan codes with the navigation keys.
-        // The combined value is applied only to the final input, so the KeyDown and KeyUp comparisons in the
-        // modified-key overload keep receiving the plain event.
-        private static KeyEvent NewScanCodeKeyEvent(string key, KeyEvent keyboardEvent)
-        {
-            // Mark the input as a scan-code input so wScan identifies the key and wVk is ignored.
-            var scanCodeEvent = keyboardEvent | KeyEvent.Scancode;
-
-            // Add the extended-key flag so Windows applies the 0xE0 prefix instead of reading a numeric keypad key.
-            return CodeMaps.ExtendedKeys.Contains(key)
-                ? scanCodeEvent | KeyEvent.ExtendedKey
-                : scanCodeEvent;
-        }
-
-        // Creates a new keyboard input event with the specified key code and keyboard events.
-        private static Input NewKeyboardInput(ushort keyCode, KeyEvent keyboardEvents) => new()
-        {
-            // Set the type of the input event to keyboard.
-            type = (int)SendInputEventType.Keyboard,
-
-            // Initialize the union structure for input event.
-            union = new InputUnion
-            {
-                ki = new KeyboardInput
-                {
-                    wVk = 0,                                          // Virtual-key code is set to 0 because the scan code is used.
-                    wScan = keyCode,                                  // The hardware scan code for the key.
-                    dwFlags = (uint)keyboardEvents,                   // Flags specifying various aspects of the keystroke.
-                    dwExtraInfo = User32.GetMessageExtraInformation() // Additional information associated with the event.
-                }
-            }
-        };
 
         // Creates a new mouse input event with the specified mouse events.
         private static Input NewMouseInput(MouseEvent mouseEvent)
