@@ -246,7 +246,8 @@ namespace Uia.DriverServer.Controllers
         )]
         public IActionResult SendKeyScans(
             [SwaggerParameter(Description = "The unique identifier for the session.")] string session,
-            [SwaggerRequestBody(Description = "The data containing the keys to send, including the 'scanCodes' key with the key names.")] ScanCodesInputModel keyScansData)
+            [SwaggerRequestBody(Description = "The data containing the keys to send, including the 'scanCodes' key with the key names.")] ScanCodesInputModel keyScansData
+        )
         {
             // Get the session model using the domain's session repository
             var sessionModel = _domain.SessionsRepository.GetSession(session).Session;
