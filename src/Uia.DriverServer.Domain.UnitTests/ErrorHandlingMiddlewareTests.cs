@@ -105,6 +105,9 @@ public sealed class ErrorHandlingMiddlewareTests
             actionsRepository: null,
             documentRepository: null,
             elementsRepository: null,
+#if RELEASE_EMGU || DEBUG_EMGU
+            ocrRepository: null,
+#endif
             sessionRepository: repository
         );
 
