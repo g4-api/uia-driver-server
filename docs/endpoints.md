@@ -61,6 +61,11 @@ Each summary is quoted from the `SwaggerOperation` attribute of the action.
 | Verb | Route | Swagger summary |
 | --- | --- | --- |
 | POST | `session/{session}/actions` | Sends User32 actions to the specified session. |
+| DELETE | `session/{session}/actions` | Releases the keys and mouse buttons the session still holds. |
+
+The input sources run together, one tick at a time: the first action of every source, then the second one, and so on. The
+driver supports `keyDown`, `keyUp`, `pause`, `pointerDown`, `pointerMove` and `pointerUp`. Any other type is rejected before
+an action runs. Characters use the keyboard layout that the session set last, or `en-US`.
 
 A `pointerDown` or `pointerUp` action presses or releases the button its W3C `button` names: 0 is left, 1 is
 middle and 2 is right. Any other button, such as back (3) or forward (4), uses the left button.
@@ -84,6 +89,38 @@ middle and 2 is right. Any other button, such as back (3) or forward (4), uses t
 | POST | `session/{session}/user32/element/{element}/dclick` | Invokes a double-click action on the specified element in the given session. |
 | POST | `session/{session}/user32/mouse/move` | Sets the mouse position to the specified coordinates in the given session. |
 | POST | `session/{session}/user32/element/{element}/mouse/move` | Sets the mouse position to the specified element in the given session. |
+
+#### Keyboard input
+
+`user32/value` types the characters of `text`. `user32/inputs` presses the keys of `scanCodes`, which takes key names. Both
+answer 204 and take these options:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `delay` | 100 | The pause after each key, from 0 to 60000 milliseconds. `0` means no pause. |
+| `keyboardLayout` | `en-US` | The keyboard layout: `en-US` or `he-IL`. |
+| `stickyKeys` | `false` | Holds all keys together and releases them in reverse order, as in `Ctrl+C`. |
+
+```json
+{
+    "scanCodes": ["Ctrl", "C"],
+    "options": {
+        "delay": 0,
+        "keyboardLayout": "en-US",
+        "stickyKeys": true
+    }
+}
+```
+
+`GET /scancodes` lists the key names. Left and right modifiers have their own names, such as `LCtrl` and `RCtrl`. Keypad
+keys start with `Num` and a space, such as `Num 5` and `Num Enter`. A keypad digit types a number only while Num Lock is on.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | A key, a character, the delay or the layout is not supported. No key was pressed. |
+| 500 | Windows did not accept every key, or the window in front kept another language. The pressed keys were released. |
+
+The computer has one keyboard, so the driver runs one keyboard or actions request at a time. Other requests wait.
 
 The element mouse move takes `alignment`, `offsetX` and `offsetY`. The alignment picks a point of the element's bounding rectangle, and the offsets move that point by the given number of pixels. Every alignment applies the offsets, `MiddleCenter` included. An empty alignment means `TopLeft`. The response is the point the cursor moved to.
 

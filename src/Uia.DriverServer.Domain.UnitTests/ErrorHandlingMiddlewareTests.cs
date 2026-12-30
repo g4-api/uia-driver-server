@@ -1,0 +1,123 @@
+﻿using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
+
+using Uia.DriverServer.Middlewares;
+using Uia.DriverServer.Models;
+
+namespace Uia.DriverServer.Domain.UnitTests;
+
+[TestClass]
+[TestCategory("ErrorHandlingMiddleware")]
+[TestCategory("UnitTest")]
+public sealed class ErrorHandlingMiddlewareTests
+{
+    // Writes responses with the property names the driver uses.
+    private static readonly JsonSerializerOptions s_jsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
+    [TestMethod(DisplayName = "Verify that a failed request answers 500 with the error message.")]
+    public async Task InvokeExceptionTest()
+    {
+        // Act: run a request that throws.
+        var (statusCode, body) = await InvokeAsync(
+            session: "known",
+            next: _ => throw new InvalidOperationException("The window is gone.")
+        );
+
+        // Assert: the client receives the reason, not an empty body.
+        Assert.AreEqual(expected: 500, actual: statusCode);
+        Assert.Contains(substring: "The window is gone.", value: body);
+    }
+
+    [TestMethod(DisplayName = "Verify that a rejected input answers 400 with the W3C error code.")]
+    public async Task InvokeInvalidInputTest()
+    {
+        // Act: run a request the driver rejects.
+        var (statusCode, body) = await InvokeAsync(
+            session: "known",
+            next: _ => throw new InvalidInputException("The key 'x1' is not supported.")
+        );
+
+        // Assert: the response names the W3C error and the key.
+        Assert.AreEqual(expected: 400, actual: statusCode);
+        Assert.Contains(substring: "invalid argument", value: body);
+        Assert.Contains(substring: "x1", value: body);
+    }
+
+    [TestMethod(DisplayName = "Verify that a request on an unknown session answers 404, also when it throws.")]
+    public async Task InvokeUnknownSessionTest()
+    {
+        // Act: run one request that succeeds and one that fails because the session does not exist.
+        var completed = await InvokeAsync(session: "unknown", next: _ => Task.CompletedTask);
+        var failed = await InvokeAsync(
+            session: "unknown",
+            next: _ => throw new InvalidOperationException()
+        );
+
+        // Assert: both responses name the session as the problem.
+        Assert.AreEqual(expected: 404, actual: completed.StatusCode);
+        Assert.Contains(substring: "invalid session id", value: completed.Body);
+        Assert.AreEqual(expected: 404, actual: failed.StatusCode);
+        Assert.Contains(substring: "invalid session id", value: failed.Body);
+    }
+
+    [TestMethod(DisplayName = "Verify that a request without a required field keeps its 400 status and its details.")]
+    public async Task InvokeValidationTest()
+    {
+        // Act: run a request that model validation rejects.
+        var (statusCode, body) = await InvokeAsync(session: "known", next: context =>
+        {
+            const string details = """{"errors":{"ScanCodes":["The ScanCodes field is required."]}}""";
+            context.Response.StatusCode = 400;
+
+            return context.Response.WriteAsync(details);
+        });
+
+        // Assert: the client sees a rejection that names the field.
+        Assert.AreEqual(expected: 400, actual: statusCode);
+        Assert.Contains(substring: "The ScanCodes field is required.", value: body);
+    }
+
+    // Runs one request through the middleware of a server that has a single session named "known".
+    private static async Task<(int StatusCode, string Body)> InvokeAsync(
+        string session,
+        RequestDelegate next
+    )
+    {
+        // Arrange the domain with the only repository the middleware reads.
+        var sessions = new Dictionary<string, UiaSessionResponseModel>
+        {
+            ["known"] = new UiaSessionResponseModel()
+        };
+        var repository = new SessionsRepository(sessions, NullLogger<SessionsRepository>.Instance);
+        var domain = new UiaDomain(
+            actionsRepository: null,
+            documentRepository: null,
+            elementsRepository: null,
+            sessionRepository: repository
+        );
+
+        // Capture the response body in memory, as the network stream does in the server.
+        using var stream = new MemoryStream();
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Post;
+        context.Request.RouteValues["session"] = session;
+        context.Response.Body = stream;
+
+        // Run the request and read what the client receives.
+        var logger = NullLogger<ErrorHandlingMiddleware>.Instance;
+        await new ErrorHandlingMiddleware(domain, logger, s_jsonOptions, next).InvokeAsync(context);
+
+        return (context.Response.StatusCode, Encoding.UTF8.GetString(stream.ToArray()));
+    }
+}

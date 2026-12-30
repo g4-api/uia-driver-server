@@ -10,6 +10,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 
 using Uia.DriverServer.Marshals.Models;
 
@@ -28,7 +29,7 @@ namespace Uia.DriverServer.Marshals
         };
 
         // Dictionary mapping culture codes to their keyboard layout identifiers (KLID).
-        private static readonly Dictionary<string, string> Layouts = new()
+        private static readonly Dictionary<string, string> Layouts = new(StringComparer.OrdinalIgnoreCase)
         {
             ["en-US"] = "00000409", // English (US)
             ["he-IL"] = "0002040D"  // Hebrew (Standard)
@@ -95,6 +96,11 @@ namespace Uia.DriverServer.Marshals
         // Retrieves the position of the mouse cursor.
         [DllImport("user32.dll")]
         private static extern bool GetPhysicalCursorPos(out Point lpPoint);
+
+        // P/Invoke declaration for the GetKeyboardLayout function from user32.dll.
+        // Retrieves the active keyboard layout of a thread; zero means Windows cannot tell, as for a console window.
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetKeyboardLayout(uint idThread);
 
         // P/Invoke declaration for the GetWindowThreadProcessId function from user32.dll.
         // Retrieves the identifier of the thread that created the specified window and, optionally, the identifier of the process that created the window.
@@ -559,14 +565,19 @@ namespace Uia.DriverServer.Marshals
         }
 
         /// <summary>
-        /// Switches the current keyboard layout to the specified layout.
+        /// Switches the keyboard layout of the window in front and waits until Windows confirms it.
         /// </summary>
-        /// <param name="layout">
-        /// The identifier of the keyboard layout to switch to (e.g., "en-US", "he-IL").
-        /// If the specified layout is not found, the default US English layout ("00000409") is used.
-        /// </param>
-        /// <returns><c>true</c> if the keyboard layout was successfully switched; otherwise, <c>false</c>.</returns>
-        public static bool SwitchKeyboardLayout(string layout)
+        /// <param name="layout">The identifier of the keyboard layout to switch to (e.g., "en-US", "he-IL").</param>
+        /// <returns>
+        /// Whether the layout is active, and whether the window in front is known to use another language. Both are
+        /// <c>false</c> when Windows gives no answer, for example when no window is in front or it is a console window.
+        /// </returns>
+        /// <exception cref="ArgumentException">The layout is not supported.</exception>
+        /// <remarks>
+        /// The window changes its layout on its own time after it receives the request, so the method checks the result
+        /// for up to one second. A layout that is already active returns at once.
+        /// </remarks>
+        public static (bool IsConfirmed, bool IsMismatch) SwitchKeyboardLayout(string layout)
         {
             // Define the flag for activating the keyboard layout for the process.
             const uint KLF_SETFORPROCESS = 0x00000100;
@@ -574,36 +585,56 @@ namespace Uia.DriverServer.Marshals
             // Define the message identifier for input language change requests.
             const uint WM_INPUTLANGCHANGEREQUEST = 0x0050;
 
-            // Retrieve the layout code from the 'Layouts' dictionary.
-            // If the specified layout is not found, default to "00000409" (typically representing US English).
-            var layoutCode = Layouts.GetValueOrDefault(layout, "00000409");
+            // Define how often, and with which pause in milliseconds, the result of the request is checked.
+            const int attempts = 100;
+            const int interval = 10;
 
-            // Load the keyboard layout using the retrieved layout code.
-            // KLF_SETFORPROCESS flag is used to set the layout for the current process.
+            // Stop at an unknown layout, because every other layout presses the wrong keys.
+            if (!Layouts.TryGetValue(layout, out var layoutCode))
+            {
+                var message = $"The keyboard layout '{layout}' is not supported.";
+                throw new ArgumentException(message, nameof(layout));
+            }
+
+            // Load the layout and find the thread that owns the window in front, which keeps its own active layout.
             var keyboardLayout = LoadKeyboardLayout(layoutCode, KLF_SETFORPROCESS);
+            var foregroundWindow = GetForegroundWindow();
+            var threadId = foregroundWindow == IntPtr.Zero
+                ? 0
+                : GetWindowThreadProcessId(foregroundWindow, IntPtr.Zero);
 
-            // Check if the keyboard layout was successfully loaded.
-            if (keyboardLayout == IntPtr.Zero)
+            if (keyboardLayout == IntPtr.Zero || threadId == 0)
             {
-                return false;
+                return (IsConfirmed: false, IsMismatch: false);
             }
 
-            // Get the handle of the foreground window.
-            IntPtr foregroundWindow = GetForegroundWindow();
-            if (foregroundWindow == IntPtr.Zero)
+            // Skip the request when the layout is already active.
+            var activeLayout = GetKeyboardLayout(threadId);
+            if (activeLayout == keyboardLayout)
             {
-                return false;
+                return (IsConfirmed: true, IsMismatch: false);
             }
 
-            // Get the thread identifier associated with the foreground window.
-            uint threadId = GetWindowThreadProcessId(foregroundWindow, IntPtr.Zero);
-            if (threadId == 0)
+            // Ask the window to change its layout; it answers later, on its own thread.
+            PostMessage(foregroundWindow, WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, keyboardLayout);
+
+            // Wait for the change, unless Windows cannot tell the layout of this window.
+            for (var attempt = 0; attempt < attempts && activeLayout != IntPtr.Zero; attempt++)
             {
-                return false;
+                Thread.Sleep(interval);
+                activeLayout = GetKeyboardLayout(threadId);
+
+                if (activeLayout == keyboardLayout)
+                {
+                    return (IsConfirmed: true, IsMismatch: false);
+                }
             }
 
-            // Post a message to the foreground window to request an input language change.
-            return PostMessage(foregroundWindow, WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, keyboardLayout);
+            // Compare the languages, which are the low words: a variant of the same language still types its letters.
+            var isMismatch = activeLayout != IntPtr.Zero &&
+                (activeLayout.ToInt64() & 0xFFFF) != (keyboardLayout.ToInt64() & 0xFFFF);
+
+            return (IsConfirmed: false, isMismatch);
         }
     }
 }

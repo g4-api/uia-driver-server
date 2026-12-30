@@ -53,16 +53,30 @@ namespace Uia.DriverServer.Controllers
             Description = "Sets the current keyboard layout to the one specified in the request body.",
             Tags = ["User32"])]
         [SwaggerResponse(204, "Keyboard layout set successfully.")]
-        [SuppressMessage(
-            "Roslynator",
-            "IDE0060:Remove unused parameter",
-            Justification = "The 'session' parameter is required by grid convention, even though it is not used directly in this method.")]
+        [SwaggerResponse(400, "Invalid request. The keyboard layout is not supported.")]
+        [SwaggerResponse(404, "Session not found. The session ID provided does not exist.")]
+        [SwaggerResponse(500, "The window in front did not switch to the keyboard layout.")]
         public IActionResult SetKeyboardLayout(
             [SwaggerParameter(Description = "The unique identifier for the session.")] string session,
             [FromBody][SwaggerParameter(Description = "The keyboard layout model containing the layout identifier to be set.")] KeyboardLayoutModel layoutModel)
         {
-            // Switch the keyboard layout using the provided layout identifier from the model.
-            User32.SwitchKeyboardLayout(layoutModel.Layout);
+            // Switch the keyboard layout while no other request uses the keyboard, and keep the result.
+            var isConfirmed = false;
+            InputDispatcher.InvokeExclusive(() =>
+            {
+                (isConfirmed, _) = InputDispatcher.Default.SwitchLayout(layoutModel.Layout);
+            });
+
+            // Report a layout that did not become active, so the client does not type with the wrong one.
+            if (!isConfirmed)
+            {
+                var message = $"Windows did not confirm the keyboard layout '{layoutModel.Layout}' for the window in front.";
+                throw new NativeInputException(message);
+            }
+
+            // Remember the layout for W3C keyboard actions, which name none; an unknown session is answered later.
+            var sessionModel = _domain.SessionsRepository.GetSession(session).Session;
+            sessionModel?.KeyboardLayout = layoutModel.Layout;
 
             // Return a 204 No Content response indicating the keyboard layout was successfully set.
             return NoContent();
@@ -187,10 +201,16 @@ namespace Uia.DriverServer.Controllers
             Summary = "Sends keystrokes to the specified session.",
             Description = "Performs a send keys action in the session identified by the given session ID with the provided keystrokes.",
             Tags = ["User32"])]
-        [SwaggerResponse(200, "Keystrokes sent successfully.")]
-        [SwaggerResponse(400, "Invalid request. The data does not contain a valid 'text' key.")]
+        [SwaggerResponse(204, "Keystrokes sent successfully.")]
+        [SwaggerResponse(
+            400,
+            "Invalid request. The 'text' key is missing, or a character, the delay, or the keyboard layout is not supported. No key was pressed."
+        )]
         [SwaggerResponse(404, "Session not found. The session ID provided does not exist.")]
-        [SwaggerResponse(500, "Internal server error. An error occurred while attempting to send the keystrokes.")]
+        [SwaggerResponse(
+            500,
+            "Windows did not accept every keystroke, or the window in front did not switch to the keyboard layout. The pressed keys were released."
+        )]
         public IActionResult SendKeys(
             [SwaggerParameter(Description = "The unique identifier for the session.")] string session,
             [SwaggerRequestBody(Description = "The data containing the keystrokes to send, including the 'text' key with the keystrokes to send.")] TextInputModel textData)
@@ -198,10 +218,10 @@ namespace Uia.DriverServer.Controllers
             // Get the session model using the domain's session repository
             var sessionModel = _domain.SessionsRepository.GetSession(session).Session;
 
-            // Get the session model using the domain's session repository
+            // Send the keys; a failure is thrown and answered by the error handling middleware
             var statusCode = _domain.SessionsRepository.SendUser32Keys(automation: sessionModel.Automation, textData);
 
-            // Return an OK response indicating the key scan codes were sent successfully
+            // Return the status of the sent keys, which is 204 on success
             return new JsonResult(new WebDriverResponseModel())
             {
                 StatusCode = statusCode
@@ -214,21 +234,27 @@ namespace Uia.DriverServer.Controllers
             Summary = "Sends key scan codes to the specified session.",
             Description = "Performs a send key scan codes action in the session identified by the given session ID with the provided key scan codes.",
             Tags = ["User32"])]
-        [SwaggerResponse(200, "Key scan codes sent successfully.")]
-        [SwaggerResponse(400, "Invalid request. The data does not contain a valid 'wScans' key or the key scans are not in the correct format.")]
+        [SwaggerResponse(204, "Key scan codes sent successfully.")]
+        [SwaggerResponse(
+            400,
+            "Invalid request. The 'scanCodes' key is missing, or a key name, the delay, or the keyboard layout is not supported. No key was pressed."
+        )]
         [SwaggerResponse(404, "Session not found. The session ID provided does not exist.")]
-        [SwaggerResponse(500, "Internal server error. An error occurred while attempting to send the key scan codes.")]
+        [SwaggerResponse(
+            500,
+            "Windows did not accept every key, or the window in front did not switch to the keyboard layout. The pressed keys were released."
+        )]
         public IActionResult SendKeyScans(
             [SwaggerParameter(Description = "The unique identifier for the session.")] string session,
-            [SwaggerRequestBody(Description = "The data containing the key scan codes to send, including the 'wScans' key with the key scan codes.")] ScanCodesInputModel keyScansData)
+            [SwaggerRequestBody(Description = "The data containing the keys to send, including the 'scanCodes' key with the key names.")] ScanCodesInputModel keyScansData)
         {
             // Get the session model using the domain's session repository
             var sessionModel = _domain.SessionsRepository.GetSession(session).Session;
 
-            // Get the session model using the domain's session repository
+            // Send the keys; a failure is thrown and answered by the error handling middleware
             var statusCode = _domain.SessionsRepository.SendUser32Keys(automation: sessionModel.Automation, keyScansData);
 
-            // Return an OK response indicating the key scan codes were sent successfully
+            // Return the status of the sent keys, which is 204 on success
             return new JsonResult(new WebDriverResponseModel())
             {
                 StatusCode = statusCode
@@ -242,7 +268,10 @@ namespace Uia.DriverServer.Controllers
             Description = "Performs a send modified key action in the session identified by the given session ID with the provided modifier and main key.",
             Tags = ["User32"])]
         [SwaggerResponse(200, "Modified key sent successfully.")]
-        [SwaggerResponse(400, "Invalid request. The data does not contain valid 'modifier' or 'key' properties.")]
+        [SwaggerResponse(
+            400,
+            "Invalid request. The 'modifier' or 'key' property is missing or names an unknown key. No key was pressed."
+        )]
         [SwaggerResponse(404, "Session not found. The session ID provided does not exist.")]
         [SwaggerResponse(500, "Internal server error. An error occurred while attempting to send the modified key.")]
         public IActionResult SendModifiedKey(

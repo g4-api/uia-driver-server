@@ -53,11 +53,11 @@ namespace Uia.DriverServer.Middlewares
         /// <returns>A task representing the asynchronous operation.</returns>
         public async Task InvokeAsync(HttpContext context)
         {
+            // Save the original response body stream, so an error can still be written to the client
+            var bodyStream = context.Response.Body;
+
             try
             {
-                // Save the original response body stream
-                var bodyStream = context.Response.Body;
-
                 // Create a memory stream to temporarily hold the response body
                 await using var memoryStream = new MemoryStream();
                 context.Response.Body = memoryStream;
@@ -119,8 +119,24 @@ namespace Uia.DriverServer.Middlewares
             }
             catch (Exception e)
             {
+                // Restore the original response body stream, because the temporary one is already disposed
+                context.Response.Body = bodyStream;
+
                 // Log the exception
                 _logger.LogError(e, "An unhandled exception occurred.");
+
+                // Answer an unknown session as such, because it is the cause of the failure
+                var session = context.Request.RouteValues["session"]?.ToString();
+                var isInvalid = session != null && await HandleInvalidSession(
+                    context,
+                    _uiaDomain,
+                    session,
+                    _jsonOptions
+                );
+                if (isInvalid)
+                {
+                    return;
+                }
 
                 // Handle the exception and return an appropriate response
                 await HandleExceptionAsync(context, exception: e, _jsonOptions);
@@ -162,7 +178,8 @@ namespace Uia.DriverServer.Middlewares
             // Clear the current response
             context.Response.Clear();
 
-            // Set the response content type to JSON
+            // Set the status again, because clearing the response resets it to 200, and the content type to JSON
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
             context.Response.ContentType = "application/json";
 
             // Write the serialized JSON response to the response body
@@ -172,23 +189,33 @@ namespace Uia.DriverServer.Middlewares
         // Handles exceptions and returns an appropriate JSON response.
         private static Task HandleExceptionAsync(HttpContext context, Exception exception, JsonSerializerOptions jsonOptions)
         {
+            // Get the base exception to capture the root cause of the exception; a native input failure already
+            // describes the complete outcome, including keys that are still pressed
+            var baseException = exception is NativeInputException
+                ? exception
+                : exception.GetBaseException();
+
+            // A request the driver rejected is the client's error; every other failure is the server's
+            var isInvalidInput = baseException is InvalidInputException;
+
             // Set the content type and status code for the response
             context.Response.ContentType = "application/json";
-            context.Response.StatusCode = (int)HttpStatusCode.InternalServerError;
-
-            // Get the base exception to capture the root cause of the exception
-            var baseException = exception.GetBaseException();
+            context.Response.StatusCode = isInvalidInput
+                ? StatusCodes.Status400BadRequest
+                : StatusCodes.Status500InternalServerError;
 
             // Create the response object containing error details
-            var response = new
-            {
-                Value = new
+            object response = isInvalidInput
+                ? WebDriverResponseModel.NewInvalidArgumentResponse(baseException.Message)
+                : new
                 {
-                    Error = "Internal Server Error",
-                    baseException.Message,
-                    Stacktrace = $"{baseException}"
-                }
-            };
+                    Value = new
+                    {
+                        Error = "Internal Server Error",
+                        baseException.Message,
+                        Stacktrace = $"{baseException}"
+                    }
+                };
 
             // Serialize the response object to a JSON string
             var jsonResponse = JsonSerializer.Serialize(response, jsonOptions);
@@ -213,14 +240,15 @@ namespace Uia.DriverServer.Middlewares
             // Create a response indicating an invalid session error
             var response = WebDriverResponseModel.NewInvalidSessionResponse(session);
 
-            // Set the response status code to 404 (Not Found)
-            context.Response.StatusCode = StatusCodes.Status404NotFound;
-
             // Serialize the response object to a JSON string
             var jsonResponse = JsonSerializer.Serialize(response, jsonOptions);
 
             // Clear the current response
             context.Response.Clear();
+
+            // Set the status after the clear, which resets it to 200, and the content type to JSON
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            context.Response.ContentType = "application/json";
 
             // Write the serialized JSON response to the response body
             await context.Response.WriteAsync(jsonResponse);

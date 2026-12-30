@@ -23,6 +23,40 @@ namespace Uia.DriverServer.Controllers
         // Initialize the UIA domain interface
         private readonly IUiaDomain _domain = domain;
 
+        // DELETE session/{session}/actions
+        [HttpDelete]
+        [Route("session/{session}/actions")]
+        [SwaggerOperation(
+            Summary = "Releases the keys and mouse buttons the session still holds.",
+            Description = "Releases every key and mouse button that earlier actions of the session pressed and did not release, the last pressed first."
+        )]
+        [SwaggerResponse(200, "The keys and buttons are released.")]
+        [SwaggerResponse(404, "Session not found. The session ID provided does not exist.")]
+        [SwaggerResponse(
+            500,
+            "Windows did not accept every release, so a key or a button can still be down."
+        )]
+        public IActionResult ReleaseActions([SwaggerParameter(Description = "The unique identifier for the session.")] string session)
+        {
+            // Get the session model using the domain's session repository
+            var sessionModel = _domain.SessionsRepository.GetSession(session).Session;
+
+            // The middleware skips the session check for DELETE requests, so answer an unknown session here
+            if (sessionModel == null)
+            {
+                return NotFound(WebDriverResponseModel.NewInvalidSessionResponse(session));
+            }
+
+            // Release the keys and buttons the session still holds
+            _domain.ActionsRepository.ReleaseActions(sessionModel);
+
+            // Return an OK response indicating nothing is held
+            return new JsonResult(new WebDriverResponseModel())
+            {
+                StatusCode = StatusCodes.Status200OK
+            };
+        }
+
         // POST session/{session}/actions
         [HttpPost]
         [Route("session/{session}/actions")]
@@ -31,9 +65,15 @@ namespace Uia.DriverServer.Controllers
             Description = "Performs User32-based actions in the session identified by the given session ID. These actions interact directly with native Windows User32 APIs."
         )]
         [SwaggerResponse(200, "Actions sent successfully.")]
-        [SwaggerResponse(400, "Invalid request. The provided action data is not valid.")]
+        [SwaggerResponse(
+            400,
+            "Invalid request. An action type or a key is not supported. No action was performed."
+        )]
         [SwaggerResponse(404, "Session not found. The session ID provided does not exist.")]
-        [SwaggerResponse(500, "Internal server error. An error occurred while attempting to send the actions.")]
+        [SwaggerResponse(
+            500,
+            "Internal server error. An action failed, for example because Windows did not accept the input."
+        )]
         public IActionResult SendActions(
             [SwaggerParameter(Description = "The unique identifier for the session.")] string session,
             [SwaggerRequestBody(Description = "The data containing the User32 actions to be performed.")] ActionsModel data)

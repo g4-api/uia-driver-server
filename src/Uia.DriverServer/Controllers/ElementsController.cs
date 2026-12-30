@@ -423,27 +423,13 @@ namespace Uia.DriverServer.Controllers
         }
 
         // Sends text as native keyboard input to whichever control currently holds the focus.
-        // The request options are honored when supplied; otherwise the en-US layout is used, because the
-        // keyboard routine requires a layout. The caller-owned request model is not mutated.
+        // The request options are honored when supplied; the keyboard routine has a default for each missing one,
+        // so a W3C payload without options still types the text.
         private static void SendPointKeys(IUiaDomain domain, string session, TextInputModel textData)
         {
-            // Build a complete keyboard request so a W3C payload without options still types the text.
-            var options = textData.Options ?? new User32KeyboardInputOptions();
-            var keyboardLayout = options.KeyboardLayout ?? User32KeyboardInputOptions.KeyboardLayouts.EnglishUnitedStates;
-            var keysData = new TextInputModel
-            {
-                Options = new User32KeyboardInputOptions
-                {
-                    Delay = options.Delay,
-                    KeyboardLayout = keyboardLayout,
-                    StickyKeys = options.StickyKeys
-                },
-                Text = $"{textData.Text}"
-            };
-
             // Type through the session's automation object, the same path the User32 value endpoint uses.
             var sessionModel = domain.SessionsRepository.GetSession(id: session).Session;
-            domain.SessionsRepository.SendUser32Keys(automation: sessionModel.Automation, textData: keysData);
+            domain.SessionsRepository.SendUser32Keys(automation: sessionModel.Automation, textData);
         }
     }
 }

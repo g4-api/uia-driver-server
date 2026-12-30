@@ -11,7 +11,6 @@ using System.Threading;
 
 using Uia.DriverServer.Extensions;
 using Uia.DriverServer.Marshals;
-using Uia.DriverServer.Marshals.Models;
 using Uia.DriverServer.Models;
 
 using UIAutomationClient;
@@ -23,8 +22,29 @@ namespace Uia.DriverServer.Domain
     /// </summary>
     /// <param name="sessions">The dictionary of UI Automation sessions.</param>
     /// <param name="logger">The logger instance for logging information.</param>
-    public class SessionsRepository(IDictionary<string, UiaSessionResponseModel> sessions, ILogger<SessionsRepository> logger) : ISessionsRepository
+    /// <param name="inputDispatcher">The dispatcher that sends keyboard input.</param>
+    public class SessionsRepository(
+        IDictionary<string, UiaSessionResponseModel> sessions,
+        ILogger<SessionsRepository> logger,
+        InputDispatcher inputDispatcher
+    ) : ISessionsRepository
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="SessionsRepository"/> class that controls the real keyboard.
+        /// </summary>
+        /// <param name="sessions">The dictionary of UI Automation sessions.</param>
+        /// <param name="logger">The logger instance for logging information.</param>
+        public SessionsRepository(
+            IDictionary<string,
+            UiaSessionResponseModel> sessions,
+            ILogger<SessionsRepository> logger
+        )
+            : this(sessions, logger, InputDispatcher.Default)
+        { }
+
+        // Sends the keyboard input; tests replace it, so they never press a key of the computer
+        private readonly InputDispatcher _inputDispatcher = inputDispatcher;
+
         // Initialize the logger instance for logging information and errors in the repository class methods and properties
         private readonly ILogger<SessionsRepository> _logger = logger;
 
@@ -259,78 +279,65 @@ namespace Uia.DriverServer.Domain
         /// <inheritdoc />
         public int SendUser32Keys(CUIAutomation8 automation, ScanCodesInputModel keyScansData)
         {
-            // Set the keyboard layout to the specified layout.
-            User32.SwitchKeyboardLayout(keyScansData.Options.KeyboardLayout);
+            // Use the documented defaults for every option the request leaves out.
+            var options = keyScansData.Options ?? new User32KeyboardInputOptions();
+            var delay = options.Delay ?? User32KeyboardInputOptions.DefaultDelay;
+            var layout = string.IsNullOrEmpty(options.KeyboardLayout)
+                ? User32KeyboardInputOptions.KeyboardLayouts.EnglishUnitedStates
+                : options.KeyboardLayout;
 
-            // Depending on whether sticky keys are enabled, call the appropriate sending method.
-            // Both methods resolve key names to scan codes in the specified layout and flag extended keys.
-            if (keyScansData.Options.StickyKeys)
+            // Check the complete request before the first key press, so a rejected request changes nothing.
+            // A shortcut takes a letter as a key; typed text takes it as a character, which can need Shift.
+            AssertDelay(delay);
+            KeyResolver.AssertLayout(layout);
+            Func<string, string, KeyStroke> newStroke = options.StickyKeys
+                ? KeyResolver.NewKeyStroke
+                : KeyResolver.NewCharacterStroke;
+            var keys = keyScansData.ScanCodes.Select(i => newStroke(i, layout)).ToArray();
+
+            // Keep other requests out from the layout change until the last key is released.
+            InputDispatcher.InvokeExclusive(() =>
             {
-                SendSticky(automation, keyScansData);
-            }
-            else
-            {
-                Send(automation, keyScansData);
-            }
+                SwitchLayout(layout);
+
+                if (options.StickyKeys)
+                {
+                    _inputDispatcher.SendChord(keys, delay);
+                }
+                else
+                {
+                    _inputDispatcher.SendKeys(keys, delay);
+                }
+            });
 
             // Return a success status code.
-            return 204;
+            return StatusCodes.Status204NoContent;
 
-            // Sends each key as an independent press and release, pausing between keys.
-            // A delay of 0 is replaced by 100 milliseconds so the target application can process each key.
-            static void Send(CUIAutomation8 automation, ScanCodesInputModel keyScansData)
+            // Rejects a pause that never ends or that blocks the keyboard for too long.
+            static void AssertDelay(int delay)
             {
-                // Read the layout and pause once because they apply to every key in the sequence.
-                var keyboardLayout = keyScansData.Options.KeyboardLayout;
-                var delay = keyScansData.Options.Delay;
-
-                // Iterate over each scan code.
-                foreach (var character in keyScansData.ScanCodes)
+                if (delay is >= 0 and <= User32KeyboardInputOptions.MaxDelay)
                 {
-                    // Convert the character to down key input.
-                    var down = character.ConvertToInputs(keyboardLayout, KeyEvent.KeyDown).ToArray();
-
-                    // Convert the character to up key input.
-                    var up = character.ConvertToInputs(keyboardLayout, KeyEvent.KeyUp).ToArray();
-
-                    // Send both "down" and "up" inputs together.
-                    automation.SendInputs([.. down, .. up]);
-
-                    // Pause between each key input. If delay is 0, default to 100 milliseconds.
-                    Thread.Sleep(delay == 0 ? 100 : delay);
+                    return;
                 }
+
+                var message = $"The delay '{delay}' is not supported. " +
+                    $"Use a value from 0 to {User32KeyboardInputOptions.MaxDelay} milliseconds.";
+                throw new InvalidInputException(message);
             }
 
-            // Presses every key and holds it, then releases all keys in reverse order (press and hold for shortcuts).
-            // A delay of 0 is replaced by 100 milliseconds between presses; releases are sent without a pause.
-            static void SendSticky(CUIAutomation8 automation, ScanCodesInputModel keyScansData)
+            // Activates the layout. A window that gives no answer still gets the keys, because Windows cannot tell the
+            // layout of a console window; a window known to use another language does not, because it types other letters.
+            void SwitchLayout(string layout)
             {
-                // Read the layout and pause once because they apply to every key in the sequence.
-                var keyboardLayout = keyScansData.Options.KeyboardLayout;
-                var delay = keyScansData.Options.Delay;
-
-                // Iterate over each key to send the "key down" actions.
-                foreach (var key in keyScansData.ScanCodes)
+                var (_, isMismatch) = _inputDispatcher.SwitchLayout(layout);
+                if (!isMismatch)
                 {
-                    // Convert the key to a "key down" input, flagged as extended for navigation and system keys.
-                    var down = key.ConvertToScanCodeInput(keyboardLayout, KeyEvent.KeyDown);
-
-                    // Send only the "down" input.
-                    automation.SendInputs(down);
-
-                    // Pause between key down actions. Default to 100 milliseconds if delay is 0.
-                    Thread.Sleep(delay == 0 ? 100 : delay);
+                    return;
                 }
 
-                // Iterate over each key in reverse order to send the "key up" actions.
-                foreach (var key in keyScansData.ScanCodes.Reverse())
-                {
-                    // Convert the key to a "key up" input with the same extended-key flag as its "key down" input.
-                    var up = key.ConvertToScanCodeInput(keyboardLayout, KeyEvent.KeyUp);
-
-                    // Send the "up" input to release the key.
-                    automation.SendInputs(up);
-                }
+                var message = $"The window in front did not switch to the keyboard layout '{layout}'. No key was sent.";
+                throw new NativeInputException(message);
             }
         }
 

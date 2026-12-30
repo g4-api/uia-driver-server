@@ -6,96 +6,72 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
-using System.Threading;
 
 using Uia.DriverServer.Extensions;
 using Uia.DriverServer.Marshals;
 using Uia.DriverServer.Marshals.Models;
 using Uia.DriverServer.Models;
 
-#pragma warning disable S1144, IDE0051, RCS1213 // Suppresses warnings about unused private methods, which are dynamically invoked using reflection.
 namespace Uia.DriverServer.Domain
 {
     /// <summary>
     /// Implements the IActionsRepository interface to handle sending actions to the system.
     /// </summary>
-    public class ActionsRepository : IActionsRepository
+    /// <param name="inputDispatcher">The dispatcher that sends keyboard and mouse input.</param>
+    public class ActionsRepository(InputDispatcher inputDispatcher) : IActionsRepository
     {
-        // Dictionary mapping special characters to their corresponding scan codes.
-        private static Dictionary<string, ushort> CharToScanCode => new()
+        /// <summary>
+        /// Initializes a new instance of the <see cref="ActionsRepository"/> class that controls the real keyboard
+        /// and mouse.
+        /// </summary>
+        public ActionsRepository()
+            : this(InputDispatcher.Default)
+        { }
+
+        // Remembers the keys and buttons each session holds between requests. An entry lives as long as its session,
+        // and every access runs inside the exclusive section of the dispatcher.
+        private static readonly ConditionalWeakTable<UiaSessionResponseModel, List<Input>> s_heldInputs = [];
+
+        // Sends the keyboard and mouse input; tests replace it, so they never press a key of the computer.
+        private readonly InputDispatcher _inputDispatcher = inputDispatcher;
+
+        /// <inheritdoc />
+        public void ReleaseActions(UiaSessionResponseModel session)
         {
-            { "\uE000", 0x01 }, // Null (example)
-            { "\uE001", 0x02 }, // Cancel (example)
-            { "\uE002", 0x03 }, // Help (example)
-            { "\uE003", 0x0E }, // Backspace
-            { "\uE004", 0x0F }, // Tab
-            { "\uE005", 0x04 }, // Clear (example)
-            { "\uE006", 0x1C }, // Return
-            { "\uE007", 0x1C }, // Enter
-            { "\uE008", 0x2A }, // Shift
-            { "\uE009", 0x1D }, // Control
-            { "\uE00A", 0x38 }, // Alt
-            { "\uE00B", 0x39 }, // Pause (example)
-            { "\uE00C", 0x01 }, // Escape
-            { "\uE00D", 0x39 }, // Space
-            { "\uE00E", 0x49 }, // PageUp
-            { "\uE00F", 0x51 }, // PageDown
-            { "\uE010", 0x4F }, // End
-            { "\uE011", 0x47 }, // Home
-            { "\uE012", 0x4B }, // Left / ArrowLeft
-            { "\uE013", 0x48 }, // Up / ArrowUp
-            { "\uE014", 0x4D }, // Right / ArrowRight
-            { "\uE015", 0x50 }, // Down / ArrowDown
-            { "\uE016", 0x52 }, // Insert
-            { "\uE017", 0x53 }, // Delete
-            { "\uE018", 0x27 }, // Semicolon
-            { "\uE019", 0x0D }, // Equal
-            { "\uE01A", 0x52 }, // NumberPad0 (example)
-            { "\uE01B", 0x4F }, // NumberPad1 (example)
-            { "\uE01C", 0x50 }, // NumberPad2 (example)
-            { "\uE01D", 0x51 }, // NumberPad3 (example)
-            { "\uE01E", 0x4B }, // NumberPad4 (example)
-            { "\uE01F", 0x4C }, // NumberPad5 (example)
-            { "\uE020", 0x4D }, // NumberPad6 (example)
-            { "\uE021", 0x47 }, // NumberPad7 (example)
-            { "\uE022", 0x48 }, // NumberPad8 (example)
-            { "\uE023", 0x49 }, // NumberPad9 (example)
-            { "\uE024", 0x37 }, // Multiply
-            { "\uE025", 0x4E }, // Add
-            { "\uE026", 0x04 }, // Separator (example)
-            { "\uE027", 0x4A }, // Subtract
-            { "\uE028", 0x53 }, // Decimal (example)
-            { "\uE029", 0x35 }, // Divide
-            { "\uE031", 0x3B }, // F1
-            { "\uE032", 0x3C }, // F2
-            { "\uE033", 0x3D }, // F3
-            { "\uE034", 0x3E }, // F4
-            { "\uE035", 0x3F }, // F5
-            { "\uE036", 0x40 }, // F6
-            { "\uE037", 0x41 }, // F7
-            { "\uE038", 0x42 }, // F8
-            { "\uE039", 0x43 }, // F9
-            { "\uE03A", 0x44 }, // F10
-            { "\uE03B", 0x57 }, // F11
-            { "\uE03C", 0x58 }, // F12
-            { "\uE03D", 0x5B }, // Meta / Command (example)
-            { "\uE040", 0x29 }  // ZenkakuHankaku (example)
-        };
+            InputDispatcher.InvokeExclusive(() => _inputDispatcher.Release(s_heldInputs.GetOrCreateValue(session)));
+        }
 
         /// <inheritdoc />
         public void SendActions(UiaSessionResponseModel session, ActionsModel actionsModel)
         {
-            foreach (var action in actionsModel.Actions)
+            // Prepare every action before the first one runs, so a rejected request presses and moves nothing.
+            var sources = (actionsModel?.Actions ?? throw NewMissingValueException(name: "actions"))
+                .Select(i => (i.Actions ?? []).Select(action => NewStep(session, action)).ToArray())
+                .ToArray();
+            var ticks = sources.Select(i => i.Length).DefaultIfEmpty(0).Max();
+
+            // Keep other requests out until the last tick, so their keys never mix with this sequence.
+            InputDispatcher.InvokeExclusive(() =>
             {
-                // Iterate through each input in the sequence.
-                foreach (var input in FilterActions(action))
+                for (var tick = 0; tick < ticks; tick++)
                 {
-                    // Send the input to the system.
-                    SendInput(instance: this, session: session, inputData: input);
+                    // Take the action of each source for this tick; a source that already ended takes no part.
+                    var steps = sources
+                        .Where(i => tick < i.Length)
+                        .Select(i => i[tick])
+                        .ToArray();
+
+                    foreach (var step in steps)
+                    {
+                        step.Invoke?.Invoke();
+                    }
+
+                    // The tick lasts as long as its longest pause, which all sources share.
+                    _inputDispatcher.Pause(steps.Max(i => i.Duration));
                 }
-            }
+            });
         }
 
         /// <summary>
@@ -106,9 +82,7 @@ namespace Uia.DriverServer.Domain
         /// <returns>The User32 mouse event for the button and the transition.</returns>
         /// <remarks>
         /// Any other button, such as back (3) or forward (4), maps to the left button, as the driver always did, so
-        /// existing clients keep their behavior. The method is internal so unit tests can verify the mapping; the
-        /// reflection lookup in <c>SendInput</c> also sees it, and its name matches no W3C action type, so no action
-        /// dispatches to it.
+        /// existing clients keep their behavior. The method is internal so unit tests can verify the mapping.
         /// </remarks>
         internal static MouseEvent ConvertToMouseEvent(int button, bool isPress) => button switch
         {
@@ -117,165 +91,76 @@ namespace Uia.DriverServer.Domain
             _ => isPress ? MouseEvent.LeftDown : MouseEvent.LeftUp
         };
 
-        // Sends input to the specified UI automation session based on the provided input data.
-        private static void SendInput(ActionsRepository instance, UiaSessionResponseModel session, Dictionary<string, object> inputData)
+        // Reads a required text value of an action, such as its type or its key.
+        private static string GetValue(Dictionary<string, object> action, string name)
         {
-            // Check if the input data contains a "type" key, and retrieve its value
-            if (!inputData.TryGetValue("type", out object type))
-            {
-                // If "type" is not found, return early
-                return;
-            }
-
-            // Retrieve all non-public, static methods from the ActionsRepository type
-            var inputMethods = instance
-                .GetType()
-                .GetMethods(BindingFlags.NonPublic | BindingFlags.Static);
-
-            // Find the method that matches the input type name (case-insensitive)
-            var inputMethod = Array.Find(inputMethods, m => m.Name.Equals($"{type}", StringComparison.OrdinalIgnoreCase));
-
-            // Create a new InputDataModel with the provided input data and session
-            var inputDataModel = new InputDataModel
-            {
-                Data = inputData,
-                Session = session
-            };
-
-            // Invoke the input method with the input data model
-            inputMethod.Invoke(instance, [inputDataModel]);
+            return action.TryGetValue(name, out var value) && value != null
+                ? $"{value}"
+                : throw NewMissingValueException(name);
         }
 
-        // Handles the key down event by sending the appropriate input to the system.
-        private static void KeyDown(InputDataModel inputData)
+        // Reads the pointer button of an action.
+        private static int GetButton(Dictionary<string, object> action)
         {
-            // Check if the input data contains a "value" key
-            if (!inputData.Data.TryGetValue("value", out object value))
+            var value = GetValue(action, name: "button");
+            if (int.TryParse(value, out var button))
             {
-                // If "value" is not found, return early
-                return;
+                return button;
             }
 
-            // Convert the value to a string key
-            var key = $"{value}";
-
-            // Check if the key is a special character that requires
-            // a scan code lookup table entry (e.g., "\uE000")
-            if (CharToScanCode.TryGetValue(key, out ushort keyCode))
-            {
-                // Convert the scan code to a keyboard input event
-                var input = keyCode.ConvertToInput(KeyEvent.KeyDown);
-
-                // Send the input event to the system
-                inputData.Session.Automation.SendInputs(input);
-
-                // return early
-                return;
-            }
-
-            // Convert the value to a sequence of keyboard input events
-            var inputs = key.ConvertToInputs(KeyEvent.KeyDown).ToArray();
-
-            // Send the input events to the system
-            inputData.Session.Automation.SendInputs(inputs);
+            var message = $"The pointer button '{value}' is not a number.";
+            throw new InvalidInputException(message);
         }
 
-        // Handles the key up event by sending the appropriate input to the system.
-        private static void KeyUp(InputDataModel inputData)
+        // Reads the duration of a pause in milliseconds; a pause without one only fills its tick.
+        private static int GetDuration(Dictionary<string, object> action)
         {
-            // Check if the input data contains a "value" key
-            if (!inputData.Data.TryGetValue("value", out object value))
+            // A pause without a duration is valid and keeps its source aligned with the other sources.
+            if (!action.TryGetValue("duration", out var value) || value == null)
             {
-                // If "value" is not found, return early
-                return;
+                return 0;
             }
 
-            // Convert the value to a string key
-            var key = $"{value}";
-
-            // Check if the key is a special character that requires
-            // a scan code lookup table entry (e.g., "\uE000")
-            if (CharToScanCode.TryGetValue(key, out ushort keyCode))
+            if (int.TryParse($"{value}", out var duration) && duration >= 0)
             {
-                // Convert the scan code to a keyboard input event
-                var input = keyCode.ConvertToInput(KeyEvent.KeyUp);
-
-                // Send the input event to the system
-                inputData.Session.Automation.SendInputs(input);
-
-                // return early
-                return;
+                return duration;
             }
 
-            // Convert the value to a sequence of keyboard input events
-            var inputs = $"{value}".ConvertToInputs(KeyEvent.KeyUp).ToArray();
-
-            // Send the input events to the system
-            inputData.Session.Automation.SendInputs(inputs);
+            var message = $"The pause duration '{value}' is not supported. Use a number of milliseconds from 0.";
+            throw new InvalidInputException(message);
         }
 
-        // Handles the pause event by pausing the execution for the specified duration.
-        private static void Pause(InputDataModel inputData)
+        // Creates the error for an action that misses a required value.
+        private static InvalidInputException NewMissingValueException(string name)
         {
-            // Check if the input data contains a "duration" key
-            if (!inputData.Data.TryGetValue("duration", out object value))
-            {
-                // If "duration" is not found, return early
-                return;
-            }
-
-            // Try to parse the duration value from the input data
-            var isDuration = int.TryParse($"{value}", out int durationOut);
-
-            // If parsing is successful, use the parsed value; otherwise, default to 0
-            var duration = isDuration ? durationOut : 0;
-
-            // Pause the execution for the specified duration
-            Thread.Sleep(TimeSpan.FromMilliseconds(duration));
+            return new InvalidInputException($"The required value '{name}' is missing from the actions request.");
         }
 
-        // Handles the pointer down event by sending the appropriate mouse input to the system.
-        private static void PointerDown(InputDataModel inputData)
+        // Moves the cursor to the specified coordinates.
+        private static void MovePointer(
+            UiaSessionResponseModel session,
+            Dictionary<string,
+            object> action
+        )
         {
-            // Check if the input data contains a "button" key
-            if (!inputData.Data.TryGetValue("button", out object value))
-            {
-                // If "button" is not found, return early
-                return;
-            }
-
-            // Try to parse the button value from the input data
-            _ = int.TryParse($"{value}", out int buttonOut);
-
-            // Press the button the action names: left, middle, or right
-            var mouseEvent = ConvertToMouseEvent(button: buttonOut, isPress: true);
-
-            // Get the physical cursor position
-            var point = User32.GetPhysicalCursorPosition();
-
-            // Create a new mouse input for the session based on the mouse event
-            var input = inputData.Session.NewMouseInput(mouseEvent, point.x, point.y);
-
-            // Send the input event to the system
-            inputData.Session.Automation.SendInputs(input);
-        }
-
-        // Handles the pointer move event by moving the cursor to the specified coordinates.
-        private static void PointerMove(InputDataModel inputData)
-        {
-            // Determines the new point coordinates based on the origin and input data.
-            static (int X, int Y) NewPoint(string origin, InputDataModel inputData)
+            // Determines the new point coordinates based on the origin and the action.
+            static (int X, int Y) NewPoint(
+                string origin,
+                UiaSessionResponseModel session,
+                Dictionary<string,
+                object> action
+            )
             {
                 // Check if the origin is an element identifier
                 var isElement = !origin.Equals("pointer") && !origin.Equals("viewport");
 
-                // Try to get the X coordinate from the input data, default to 0 if not found
-                var x = inputData.Data.TryGetValue("x", out object xValue)
+                // Try to get the X coordinate from the action, default to 0 if not found
+                var x = action.TryGetValue("x", out object xValue)
                     ? int.Parse($"{xValue}")
                     : int.Parse("0");
 
-                // Try to get the Y coordinate from the input data, default to 0 if not found
-                var y = inputData.Data.TryGetValue("y", out object yValue)
+                // Try to get the Y coordinate from the action, default to 0 if not found
+                var y = action.TryGetValue("y", out object yValue)
                     ? int.Parse($"{yValue}")
                     : int.Parse("0");
 
@@ -290,7 +175,7 @@ namespace Uia.DriverServer.Domain
                 var element = elementData.First().Value;
 
                 // Get the element model from the session using the element identifier
-                var elementModel = inputData.Session.GetElement(element);
+                var elementModel = session.GetElement(element);
 
                 // Check if the element can have focus
                 var canHaveFocus = elementModel.UIAutomationElement?.CurrentIsKeyboardFocusable == 1;
@@ -319,13 +204,13 @@ namespace Uia.DriverServer.Domain
                 return (x, y);
             }
 
-            // Get the origin value from the input data, default to an empty string if not found
-            var origin = inputData.Data.TryGetValue("origin", out object originValue)
+            // Get the origin value from the action, default to an empty string if not found
+            var origin = action.TryGetValue("origin", out object originValue)
                 ? $"{originValue}"
                 : string.Empty;
 
-            // Get the new coordinates based on the origin and input data
-            var (x, y) = NewPoint(origin, inputData);
+            // Get the new coordinates based on the origin and the action
+            var (x, y) = NewPoint(origin, session, action);
 
             // If the origin is "pointer", adjust the coordinates relative to the current cursor position
             if (origin.Equals("pointer"))
@@ -342,75 +227,59 @@ namespace Uia.DriverServer.Domain
             User32.SetPhysicalCursorPosition(x, y);
         }
 
-        // Handles the pointer up event by sending the appropriate mouse input to the system.
-        private static void PointerUp(InputDataModel inputData)
+        // Checks one action and returns what it does in its tick and how long the tick lasts at least.
+        // Nothing runs here. The pointer position is read later, because an earlier action can move the pointer.
+        private (Action Invoke, int Duration) NewStep(
+            UiaSessionResponseModel session,
+            Dictionary<string,
+            object> action
+        )
         {
-            // Check if the input data contains a "button" key
-            if (!inputData.Data.TryGetValue("button", out object value))
+            // Read the type without letter case, as the driver always did.
+            var type = GetValue(action, name: "type");
+
+            return type.ToUpperInvariant() switch
             {
-                // If "button" is not found, return early
-                return;
-            }
+                "KEYDOWN" => (Invoke: NewKeyStep(isPress: true), Duration: 0),
+                "KEYUP" => (Invoke: NewKeyStep(isPress: false), Duration: 0),
+                "PAUSE" => (Invoke: null, Duration: GetDuration(action)),
+                "POINTERDOWN" => (Invoke: NewButtonStep(isPress: true), Duration: 0),
+                "POINTERMOVE" => (Invoke: () => MovePointer(session, action), Duration: 0),
+                "POINTERUP" => (Invoke: NewButtonStep(isPress: false), Duration: 0),
+                _ => throw new InvalidInputException(message: $"The action type '{type}' is not supported. " +
+                    "Use keyDown, keyUp, pause, pointerDown, pointerMove, or pointerUp.")
+            };
 
-            // Try to parse the button value from the input data
-            _ = int.TryParse($"{value}", out int buttonOut);
-
-            // Release the button the action names: left, middle, or right
-            var mouseEvent = ConvertToMouseEvent(button: buttonOut, isPress: false);
-
-            // Get the physical cursor position
-            var point = User32.GetPhysicalCursorPosition();
-
-            // Create a new mouse input for the session based on the mouse event
-            var input = inputData.Session.NewMouseInput(mouseEvent, point.x, point.y);
-
-            // Send the input event to the system
-            inputData.Session.Automation.SendInputs(input);
-        }
-
-        // Filters the actions from the given action model to exclude unnecessary pause actions.
-        private static List<Dictionary<string, object>> FilterActions(ActionsModel.ActionModel actionModel)
-        {
-            // List to hold the filtered actions
-            var filteredActions = new List<Dictionary<string, object>>();
-
-            // Iterate over each action in the action model
-            foreach (var item in actionModel.Actions)
+            // Prepares the press or the release of a mouse button at the place the pointer has by then.
+            Action NewButtonStep(bool isPress)
             {
-                // Extract the type of the action as a string
-                var type = $"{item["type"]}";
+                var mouseEvent = ConvertToMouseEvent(GetButton(action), isPress);
 
-                // Try to get the duration value from the action dictionary
-                var durationValue = item.TryGetValue("duration", out object d) ? d : 0;
-
-                // Check if the duration value can be parsed to an integer
-                var isDuration = int.TryParse($"{durationValue}", out int durationOut);
-
-                // Add the action to the filtered list if it's not a pause or if it's a pause with a non-zero duration
-                if (!type.Equals("pause") || (isDuration && durationOut != 0))
+                return () =>
                 {
-                    filteredActions.Add(item);
-                }
+                    var point = User32.GetPhysicalCursorPosition();
+                    SendInputs(session, [session.NewMouseInput(mouseEvent, point.x, point.y)]);
+                };
             }
 
-            // Return the list of filtered actions
-            return filteredActions;
+            // Prepares the press or the release of a key in the keyboard layout of the session.
+            Action NewKeyStep(bool isPress)
+            {
+                var key = GetValue(action, name: "value");
+                var stroke = KeyResolver.NewCharacterStroke(key, session.KeyboardLayout);
+                var inputs = isPress ? stroke.Down : stroke.Up;
+
+                return () => SendInputs(session, inputs);
+            }
         }
 
-        /// <summary>
-        /// Represents the input data model containing event details and session information.
-        /// </summary>
-        private sealed class InputDataModel
+        // Sends the inputs of one action and remembers what they leave pressed.
+        private void SendInputs(UiaSessionResponseModel session, Input[] inputs)
         {
-            /// <summary>
-            /// Gets or sets the dictionary containing input event data.
-            /// </summary>
-            public Dictionary<string, object> Data { get; set; }
+            _inputDispatcher.Send(inputs, s_heldInputs.GetOrCreateValue(session));
 
-            /// <summary>
-            /// Gets or sets the UI automation session response model.
-            /// </summary>
-            public UiaSessionResponseModel Session { get; set; }
+            // Give the application a moment to read the input before the next one, as between typed keys.
+            _inputDispatcher.Pause(InputDispatcher.HoldTime);
         }
     }
 }
