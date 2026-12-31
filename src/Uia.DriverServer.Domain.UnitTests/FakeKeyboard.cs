@@ -48,10 +48,7 @@ public sealed class FakeKeyboard
     /// <summary>
     /// Gets or sets the answer to a layout request.
     /// </summary>
-    public (bool IsConfirmed, bool IsMismatch) LayoutResult { get; set; } = new(
-        item1: true,
-        item2: false
-    );
+    public (bool IsConfirmed, bool IsMismatch) LayoutResult { get; set; } = (IsConfirmed: true, IsMismatch: false);
 
     /// <summary>
     /// Gets the pauses in milliseconds.
@@ -79,7 +76,7 @@ public sealed class FakeKeyboard
     /// <param name="expected">The expected inputs as readable text, such as <c>1D down</c>.</param>
     public void AssertKeys(params string[] expected)
     {
-        CollectionAssert.AreEqual(expected, actual: Keys);
+        Assert.AreSequenceEqual(expected, actual: Keys);
     }
 
     /// <summary>
@@ -88,7 +85,7 @@ public sealed class FakeKeyboard
     /// <param name="expected">The expected pauses in milliseconds.</param>
     public void AssertPauses(params int[] expected)
     {
-        CollectionAssert.AreEqual(expected, actual: Pauses);
+        Assert.AreSequenceEqual(expected, actual: Pauses);
     }
 
     /// <summary>
@@ -100,6 +97,7 @@ public sealed class FakeKeyboard
     /// </returns>
     public static string ConvertToText(Input input)
     {
+        // Read the direction and the kind of the key from the flags, because one input carries both.
         var keyboardInput = input.union.ki;
         var flags = (KeyEvent)keyboardInput.dwFlags;
         var prefix = flags.HasFlag(KeyEvent.ExtendedKey)

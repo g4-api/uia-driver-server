@@ -14,9 +14,9 @@ namespace Uia.DriverServer.Extensions;
 /// Sends keyboard and mouse inputs to Windows, one request at a time.
 /// </summary>
 /// <remarks>
-/// The computer has one keyboard and one mouse, whatever the number of sessions. This class keeps three promises for
-/// them: requests never mix their keys, a key the dispatcher pressed is released when the request fails, and an input
-/// Windows did not accept is reported instead of counted as sent.
+/// The computer has one keyboard and one mouse, whatever the number of sessions. Requests that run through this class
+/// never mix their keys, and an input Windows did not accept is reported instead of counted as sent. A failed chord or
+/// text releases its keys. <see cref="Send"/> alone leaves them held, because W3C actions can span several requests.
 /// </remarks>
 /// <param name="sendInput">Sends inputs to Windows and returns how many it accepted, with the last error code.</param>
 /// <param name="switchLayout">Activates a keyboard layout and reports the outcome.</param>
@@ -27,6 +27,7 @@ public sealed class InputDispatcher(
     Action<int> pause
 )
 {
+    #region *** Constants    ***
     /// <summary>
     /// The time, in milliseconds, a key stays down before its release.
     /// </summary>
@@ -34,22 +35,25 @@ public sealed class InputDispatcher(
     /// An application that polls the keyboard misses a shorter key press. The same time separates two attempts to send
     /// a refused input.
     /// </remarks>
-    public const int HoldTime = 10;
+    public const int HoldTimeMilliseconds = 10;
 
-    // The number of attempts for a refused input; with the hold time between them they last about five seconds.
-    private const int MaxAttempts = 500;
-
-    // Serializes every request of every session, because they all share the keyboard and the mouse of the computer.
-    private static readonly Lock s_gate = new();
+    // Serializes the requests of all sessions that use this class, because they share one keyboard and one mouse.
+    // The native clicks of the elements and User32 endpoints do not pass here.
+    private static readonly Lock Gate = new();
 
     // Pairs each mouse button press with its release, so a held button can be released later.
-    private static readonly Dictionary<MouseEvent, MouseEvent> s_mouseReleases = new()
+    private static readonly Dictionary<MouseEvent, MouseEvent> MouseReleases = new()
     {
         [MouseEvent.LeftDown] = MouseEvent.LeftUp,
         [MouseEvent.MiddleDown] = MouseEvent.MiddleUp,
         [MouseEvent.RightDown] = MouseEvent.RightUp
     };
 
+    // The number of attempts for a refused input; with the hold time between them they last about five seconds.
+    private const int MaxAttempts = 500;
+    #endregion
+
+    #region *** Properties   ***
     /// <summary>
     /// Gets the dispatcher that controls the real keyboard and mouse.
     /// </summary>
@@ -58,7 +62,9 @@ public sealed class InputDispatcher(
         switchLayout: User32.SwitchKeyboardLayout,
         pause: Thread.Sleep
     );
+    #endregion
 
+    #region *** Methods      ***
     /// <summary>
     /// Runs a complete input request while no other request can use the keyboard or the mouse.
     /// </summary>
@@ -66,22 +72,9 @@ public sealed class InputDispatcher(
     /// <remarks>The calling thread can enter again, so a request can call other methods that also ask for it.</remarks>
     public static void InvokeExclusive(Action request)
     {
-        lock (s_gate)
+        lock (Gate)
         {
             request();
-        }
-    }
-
-    /// <summary>
-    /// Waits as part of a request.
-    /// </summary>
-    /// <param name="milliseconds">The time to wait; <c>0</c> returns at once.</param>
-    public void Wait(int milliseconds)
-    {
-        // Skip the call for zero, because even an empty sleep gives up the rest of the time slice.
-        if (milliseconds > 0)
-        {
-            pause(milliseconds);
         }
     }
 
@@ -116,7 +109,7 @@ public sealed class InputDispatcher(
             // Give Windows a moment before another try.
             if (attempt > 0)
             {
-                pause(HoldTime);
+                pause(HoldTimeMilliseconds);
             }
 
             var remaining = inputs[sent..];
@@ -155,20 +148,26 @@ public sealed class InputDispatcher(
             ? [[.. keys.SelectMany(i => i.Down)]]
             : [.. keys.Select(i => i.Down)];
 
-        // Hold every key until the last press, then release them all.
+        // Give the application time to see the keys, also when the request asks for no pause.
         var pressTime = delay == 0
-            ? HoldTime
+            ? HoldTimeMilliseconds
             : delay;
-        InvokeWithRelease(heldInputs =>
-        {
-            foreach (var press in presses)
-            {
-                Send(press, heldInputs);
-                pause(pressTime);
-            }
 
-            ResetHeldInputs(heldInputs);
-        });
+        // Hold every key until the last press, then release them all.
+        InvokeWithRelease(
+            instance: this,
+            request: heldInputs =>
+            {
+                // Keep earlier keys down while the next one is pressed.
+                foreach (var press in presses)
+                {
+                    Send(inputs: press, heldInputs);
+                    pause(pressTime);
+                }
+
+                ResetHeldInputs(heldInputs);
+            }
+        );
     }
 
     /// <summary>
@@ -180,16 +179,20 @@ public sealed class InputDispatcher(
     public void SendKeys(IReadOnlyList<KeyStroke> keys, int delay)
     {
         // Finish each key before the next one, so no two keys overlap.
-        InvokeWithRelease(heldInputs =>
-        {
-            foreach (var key in keys)
+        InvokeWithRelease(
+            instance: this,
+            request: heldInputs =>
             {
-                Send(key.Down, heldInputs);
-                pause(HoldTime);
-                Send(key.Up, heldInputs);
-                Wait(delay);
+                // Hold each key long enough for the application to see it.
+                foreach (var key in keys)
+                {
+                    Send(inputs: key.Down, heldInputs);
+                    pause(HoldTimeMilliseconds);
+                    Send(inputs: key.Up, heldInputs);
+                    Wait(delay);
+                }
             }
-        });
+        );
     }
 
     /// <summary>
@@ -209,6 +212,19 @@ public sealed class InputDispatcher(
         return switchLayout(layout);
     }
 
+    /// <summary>
+    /// Waits as part of a request.
+    /// </summary>
+    /// <param name="milliseconds">The time to wait; <c>0</c> returns at once.</param>
+    public void Wait(int milliseconds)
+    {
+        // Skip the call for zero, because even an empty sleep gives up the rest of the time slice.
+        if (milliseconds > 0)
+        {
+            pause(milliseconds);
+        }
+    }
+
     // Gets the input that releases the key or button of a press; any other input, such as a move, has none.
     private static Input? GetRelease(Input input)
     {
@@ -223,7 +239,7 @@ public sealed class InputDispatcher(
         }
 
         // A button is released with its own event.
-        if (s_mouseReleases.TryGetValue((MouseEvent)input.union.mi.dwFlags, out var mouseRelease))
+        if (MouseReleases.TryGetValue((MouseEvent)input.union.mi.dwFlags, out var mouseRelease))
         {
             release.union.mi.dwFlags = (uint)mouseRelease;
 
@@ -232,6 +248,33 @@ public sealed class InputDispatcher(
 
         // A mouse move, a button release and the wheel hold nothing, so they have nothing to release.
         return null;
+    }
+
+    // Runs a request that ends with no key held, also when it fails halfway.
+    private static void InvokeWithRelease(InputDispatcher instance, Action<List<Input>> request)
+    {
+        var heldInputs = new List<Input>();
+
+        // Run the request, and release what it still holds only when it fails.
+        try
+        {
+            request(heldInputs);
+        }
+        catch (Exception e)
+        {
+            // Keep the first failure as the cause; report a failed cleanup with it, because a stuck key matters more.
+            try
+            {
+                instance.ResetHeldInputs(heldInputs);
+            }
+            catch (NativeInputException)
+            {
+                var message = $"{e.Message} The driver could not release every pressed key.";
+                throw new NativeInputException(message, innerException: e);
+            }
+
+            throw;
+        }
     }
 
     // Tells whether two inputs address the same key or button in the same direction.
@@ -271,31 +314,5 @@ public sealed class InputDispatcher(
             heldInputs.Add(release.Value);
         }
     }
-
-    // Runs a request that ends with no key held, also when it fails halfway.
-    private void InvokeWithRelease(Action<List<Input>> request)
-    {
-        var heldInputs = new List<Input>();
-
-        // Run the request, and release what it still holds only when it fails.
-        try
-        {
-            request(heldInputs);
-        }
-        catch (Exception e)
-        {
-            // Keep the first failure as the cause; report a failed cleanup with it, because a stuck key matters more.
-            try
-            {
-                ResetHeldInputs(heldInputs);
-            }
-            catch (NativeInputException)
-            {
-                var message = $"{e.Message} The driver could not release every pressed key.";
-                throw new NativeInputException(message, innerException: e);
-            }
-
-            throw;
-        }
-    }
+    #endregion
 }

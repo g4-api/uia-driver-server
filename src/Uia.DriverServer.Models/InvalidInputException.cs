@@ -11,6 +11,7 @@ namespace Uia.DriverServer.Models;
 /// </remarks>
 public class InvalidInputException : Exception
 {
+    #region *** Constructors ***
     /// <summary>
     /// Initializes a new instance of the <see cref="InvalidInputException"/> class.
     /// </summary>
@@ -33,4 +34,5 @@ public class InvalidInputException : Exception
     public InvalidInputException(string message, Exception innerException)
         : base(message, innerException)
     { }
+    #endregion
 }
