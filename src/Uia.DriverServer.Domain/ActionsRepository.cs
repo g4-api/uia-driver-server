@@ -5,6 +5,7 @@
  */
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -22,6 +23,13 @@ namespace Uia.DriverServer.Domain
     /// <param name="inputDispatcher">The dispatcher that sends keyboard and mouse input.</param>
     public class ActionsRepository(InputDispatcher inputDispatcher) : IActionsRepository
     {
+        // Remembers the keys and buttons each session holds between requests. An entry lives as long as its session,
+        // and every access runs inside the exclusive section of the dispatcher.
+        private static readonly ConditionalWeakTable<UiaSessionResponseModel, List<Input>> HeldInputs = [];
+
+        // Sends the keyboard and mouse input; tests replace it, so they never press a key of the computer.
+        private readonly InputDispatcher _inputDispatcher = inputDispatcher;
+
         /// <summary>
         /// Initializes a new instance of the <see cref="ActionsRepository"/> class that controls the real keyboard
         /// and mouse.
@@ -30,17 +38,11 @@ namespace Uia.DriverServer.Domain
             : this(InputDispatcher.Default)
         { }
 
-        // Remembers the keys and buttons each session holds between requests. An entry lives as long as its session,
-        // and every access runs inside the exclusive section of the dispatcher.
-        private static readonly ConditionalWeakTable<UiaSessionResponseModel, List<Input>> s_heldInputs = [];
-
-        // Sends the keyboard and mouse input; tests replace it, so they never press a key of the computer.
-        private readonly InputDispatcher _inputDispatcher = inputDispatcher;
-
         /// <inheritdoc />
         public void ResetActions(UiaSessionResponseModel session)
         {
-            InputDispatcher.InvokeExclusive(() => _inputDispatcher.ResetHeldInputs(s_heldInputs.GetOrCreateValue(session)));
+            // Wait until no other request uses the keyboard, because a sequence that still runs can hold more keys.
+            InputDispatcher.InvokeExclusive(() => _inputDispatcher.ResetHeldInputs(HeldInputs.GetOrCreateValue(session)));
         }
 
         /// <inheritdoc />
@@ -48,9 +50,14 @@ namespace Uia.DriverServer.Domain
         {
             // Prepare every action before the first one runs, so a rejected request presses and moves nothing.
             var sources = (actionsModel?.Actions ?? throw NewMissingValueException(name: "actions"))
-                .Select(i => (i.Actions ?? []).Select(action => NewStep(session, action)).ToArray())
+                .Select(i => NewSteps(instance: this, session, source: i))
                 .ToArray();
-            var ticks = sources.Select(i => i.Length).DefaultIfEmpty(0).Max();
+
+            // The longest source decides how many ticks the request has.
+            var ticks = sources
+                .Select(i => i.Length)
+                .DefaultIfEmpty(0)
+                .Max();
 
             // Keep other requests out until the last tick, so their keys never mix with this sequence.
             InputDispatcher.InvokeExclusive(() =>
@@ -64,9 +71,9 @@ namespace Uia.DriverServer.Domain
                         .ToArray();
 
                     // Run the actions of the tick in the order of their sources.
-                    foreach (var step in steps)
+                    foreach (var (invoke, _) in steps)
                     {
-                        step.Invoke?.Invoke();
+                        invoke?.Invoke();
                     }
 
                     // The tick lasts as long as its longest pause, which all sources share.
@@ -92,14 +99,6 @@ namespace Uia.DriverServer.Domain
             _ => isPress ? MouseEvent.LeftDown : MouseEvent.LeftUp
         };
 
-        // Reads a required text value of an action, such as its type or its key.
-        private static string GetValue(Dictionary<string, object> action, string name)
-        {
-            return action.TryGetValue(name, out var value) && value != null
-                ? $"{value}"
-                : throw NewMissingValueException(name);
-        }
-
         // Reads the pointer button of an action.
         private static int GetButton(Dictionary<string, object> action)
         {
@@ -111,6 +110,25 @@ namespace Uia.DriverServer.Domain
             }
 
             var message = $"The pointer button '{value}' is not a number.";
+            throw new InvalidInputException(message);
+        }
+
+        // Reads one optional coordinate of a pointer move; a missing one adds no distance.
+        private static int GetCoordinate(Dictionary<string, object> action, string name)
+        {
+            // Keep the start point of this axis when the action does not name it.
+            if (!action.TryGetValue(name, out var value) || value == null)
+            {
+                return 0;
+            }
+
+            // Accept whole pixels only, because Windows places the pointer on a pixel.
+            if (int.TryParse($"{value}", out var coordinate))
+            {
+                return coordinate;
+            }
+
+            var message = $"The pointer coordinate '{name}' has the value '{value}'. Use a whole number of pixels.";
             throw new InvalidInputException(message);
         }
 
@@ -133,155 +151,226 @@ namespace Uia.DriverServer.Domain
             throw new InvalidInputException(message);
         }
 
+        // Finds the element that a pointer move starts from.
+        private static UiaElementModel GetElement(UiaSessionResponseModel session, string id)
+        {
+            var message = $"The element '{id}' of the pointer origin is not known in this session.";
+
+            return session.GetElement(id) ?? throw new InvalidInputException(message);
+        }
+
+        // Reads the identifier of the element that a pointer move starts from.
+        private static string GetElementId(string origin)
+        {
+            const string message = "The pointer origin is not supported. Use viewport, pointer, or an element reference.";
+
+            // An element reference is an object with one value, the identifier of the element.
+            try
+            {
+                var reference = JsonSerializer.Deserialize<Dictionary<string, string>>(origin);
+
+                return reference?.Values.FirstOrDefault() ?? throw new InvalidInputException(message);
+            }
+            catch (JsonException e)
+            {
+                throw new InvalidInputException(message, innerException: e);
+            }
+        }
+
+        // Reads a required text value of an action, such as its type or its key.
+        private static string GetValue(Dictionary<string, object> action, string name)
+        {
+            return action.TryGetValue(name, out var value) && value != null
+                ? $"{value}"
+                : throw NewMissingValueException(name);
+        }
+
+        // Moves the pointer to the place that a checked move names.
+        private static void MovePointer(PointerMove move)
+        {
+            // Start from the corner of the screen unless the move names another place.
+            var (x, y) = (move.X, move.Y);
+
+            // Start from the present position for a relative move.
+            if (move.IsRelative)
+            {
+                var location = User32.GetPhysicalCursorPosition();
+                x += location.x;
+                y += location.y;
+            }
+
+            // Start from the element for a move that names one, after giving it the focus.
+            if (move.Element != null)
+            {
+                SetFocus(move.Element);
+
+                var clickablePoint = move.Element.GetClickablePoint();
+                x += clickablePoint.X;
+                y += clickablePoint.Y;
+            }
+
+            User32.SetPhysicalCursorPosition(x, y);
+
+            return;
+
+            // Focuses an element that accepts the focus.
+            static void SetFocus(UiaElementModel elementModel)
+            {
+                // Leave an element alone that cannot have the focus.
+                if (elementModel.UIAutomationElement?.CurrentIsKeyboardFocusable != 1)
+                {
+                    return;
+                }
+
+                // Go on without the focus when the element refuses it, because the move itself does not need it.
+                try
+                {
+                    elementModel.UIAutomationElement.SetFocus();
+                }
+                catch (Exception e)
+                {
+                    Debug.WriteLine($"The element did not take the focus: {e.Message}");
+                }
+            }
+        }
+
         // Creates the error for an action that misses a required value.
         private static InvalidInputException NewMissingValueException(string name)
         {
             return new InvalidInputException($"The required value '{name}' is missing from the actions request.");
         }
 
-        // Moves the cursor to the specified coordinates.
-        private static void MovePointer(
+        // Checks a pointer move before anything runs and keeps its values.
+        private static PointerMove NewPointerMove(
             UiaSessionResponseModel session,
             Dictionary<string, object> action
         )
         {
-            // Determines the new point coordinates based on the origin and the action.
-            static (int X, int Y) NewPoint(
-                string origin,
-                UiaSessionResponseModel session,
-                Dictionary<string, object> action
-            )
-            {
-                // Check if the origin is an element identifier
-                var isElement = !origin.Equals("pointer") && !origin.Equals("viewport");
+            // The viewport is the start point of the W3C format when the action names none.
+            var origin = action.TryGetValue("origin", out var value) && value != null
+                ? $"{value}"
+                : "viewport";
+            var isRelative = origin.Equals("pointer");
+            var isElement = !isRelative && !origin.Equals("viewport");
 
-                // Try to get the X coordinate from the action, default to 0 if not found
-                var x = action.TryGetValue("x", out object xValue)
-                    ? int.Parse($"{xValue}")
-                    : int.Parse("0");
+            // Find the element now, because an unknown one must not fail in the middle of the request.
+            var element = isElement
+                ? GetElement(session, id: GetElementId(origin))
+                : null;
 
-                // Try to get the Y coordinate from the action, default to 0 if not found
-                var y = action.TryGetValue("y", out object yValue)
-                    ? int.Parse($"{yValue}")
-                    : int.Parse("0");
-
-                if (!isElement)
-                {
-                    // Return the coordinates as a tuple
-                    return (x, y);
-                }
-
-                // Deserialize the origin string to get the element identifier
-                var elementData = JsonSerializer.Deserialize<Dictionary<string, string>>(origin);
-                var element = elementData.First().Value;
-
-                // Get the element model from the session using the element identifier
-                var elementModel = session.GetElement(element);
-
-                // Check if the element can have focus
-                var canHaveFocus = elementModel.UIAutomationElement?.CurrentIsKeyboardFocusable == 1;
-
-                // Set focus to the element if it can have focus
-                if (canHaveFocus)
-                {
-                    try
-                    {
-                        elementModel.UIAutomationElement.SetFocus();
-                    }
-                    catch
-                    {
-                        // Silently ignore any exceptions
-                    }
-                }
-
-                // Get the clickable point of the element
-                var clickablePoint = elementModel.GetClickablePoint();
-
-                // Set the coordinates to the clickable point of the element
-                x = clickablePoint.X + x;
-                y = clickablePoint.Y + y;
-
-                // Return the coordinates as a tuple
-                return (x, y);
-            }
-
-            // Get the origin value from the action, default to an empty string if not found
-            var origin = action.TryGetValue("origin", out object originValue)
-                ? $"{originValue}"
-                : string.Empty;
-
-            // Get the new coordinates based on the origin and the action
-            var (x, y) = NewPoint(origin, session, action);
-
-            // If the origin is "pointer", adjust the coordinates relative to the current cursor position
-            if (origin.Equals("pointer"))
-            {
-                // Get the current physical cursor position
-                var location = User32.GetPhysicalCursorPosition();
-
-                // Adjust the new coordinates based on the current cursor position
-                x += location.x;
-                y += location.y;
-            }
-
-            // Set the physical cursor position to the new coordinates
-            User32.SetPhysicalCursorPosition(x, y);
+            return new PointerMove(
+                Element: element,
+                IsRelative: isRelative,
+                X: GetCoordinate(action, name: "x"),
+                Y: GetCoordinate(action, name: "y")
+            );
         }
 
         // Checks one action and returns what it does in its tick and how long the tick lasts at least.
         // Nothing runs here. The pointer position is read later, because an earlier action can move the pointer.
-        private (Action Invoke, int Duration) NewStep(
+        private static (Action Invoke, int Duration) NewStep(
+            ActionsRepository instance,
             UiaSessionResponseModel session,
             Dictionary<string, object> action
         )
         {
+            // Stop at an empty entry before its values are read.
+            if (action == null)
+            {
+                throw NewMissingValueException(name: "type");
+            }
+
+            // Keep what the steps need, because they run after all actions are checked.
+            var context = new StepContext(Repository: instance, session, action);
+
             // Read the type without letter case, as the driver always did.
             var type = GetValue(action, name: "type");
+            var message = $"The action type '{type}' is not supported. " +
+                "Use keyDown, keyUp, pause, pointerDown, pointerMove, or pointerUp.";
 
             return type.ToUpperInvariant() switch
             {
-                "KEYDOWN" => (Invoke: NewKeyStep(isPress: true), Duration: 0),
-                "KEYUP" => (Invoke: NewKeyStep(isPress: false), Duration: 0),
+                "KEYDOWN" => (Invoke: NewKeyStep(context, isPress: true), Duration: 0),
+                "KEYUP" => (Invoke: NewKeyStep(context, isPress: false), Duration: 0),
                 "PAUSE" => (Invoke: null, Duration: GetDuration(action)),
-                "POINTERDOWN" => (Invoke: NewButtonStep(isPress: true), Duration: 0),
-                "POINTERMOVE" => (Invoke: () => MovePointer(session, action), Duration: 0),
-                "POINTERUP" => (Invoke: NewButtonStep(isPress: false), Duration: 0),
-                _ => throw new InvalidInputException(message: $"The action type '{type}' is not supported. " +
-                    "Use keyDown, keyUp, pause, pointerDown, pointerMove, or pointerUp.")
+                "POINTERDOWN" => (Invoke: NewButtonStep(context, isPress: true), Duration: 0),
+                "POINTERMOVE" => (Invoke: NewMoveStep(context), Duration: 0),
+                "POINTERUP" => (Invoke: NewButtonStep(context, isPress: false), Duration: 0),
+                _ => throw new InvalidInputException(message)
             };
 
             // Prepares the press or the release of a mouse button at the place the pointer has by then.
-            Action NewButtonStep(bool isPress)
+            static Action NewButtonStep(StepContext context, bool isPress)
             {
-                var mouseEvent = ConvertToMouseEvent(GetButton(action), isPress);
+                var mouseEvent = ConvertToMouseEvent(button: GetButton(context.Action), isPress);
 
                 return () =>
                 {
                     var point = User32.GetPhysicalCursorPosition();
-                    SendInputs(session, [session.NewMouseInput(mouseEvent, point.x, point.y)]);
+                    var input = context.Session.NewMouseInput(mouseEvent, x: point.x, y: point.y);
+                    SendInputs(context.Repository, context.Session, inputs: [input]);
                 };
             }
 
             // Prepares the press or the release of a key in the keyboard layout of the session.
-            Action NewKeyStep(bool isPress)
+            static Action NewKeyStep(StepContext context, bool isPress)
             {
-                var key = GetValue(action, name: "value");
-                var stroke = KeyResolver.NewCharacterStroke(key, session.KeyboardLayout);
+                var key = GetValue(context.Action, name: "value");
+                var layout = context.Session.KeyboardLayout;
+                var stroke = KeyResolver.NewCharacterStroke(key, layout);
                 var inputs = isPress
                     ? stroke.Down
                     : stroke.Up;
 
-                return () => SendInputs(session, inputs);
+                return () => SendInputs(context.Repository, context.Session, inputs);
+            }
+
+            // Prepares a pointer move, so a wrong coordinate or origin is rejected before the first tick.
+            static Action NewMoveStep(StepContext context)
+            {
+                var move = NewPointerMove(context.Session, context.Action);
+
+                return () => MovePointer(move);
             }
         }
 
-        // Sends the inputs of one action and remembers what they leave pressed.
-        private void SendInputs(UiaSessionResponseModel session, Input[] inputs)
+        // Checks all actions of one input source, such as the keyboard or the mouse.
+        private static (Action Invoke, int Duration)[] NewSteps(
+            ActionsRepository instance,
+            UiaSessionResponseModel session,
+            ActionsModel.ActionModel source
+        )
         {
-            _inputDispatcher.Send(inputs, s_heldInputs.GetOrCreateValue(session));
+            // Reject an empty entry; a source without actions is valid and takes no part.
+            var actions = source == null
+                ? throw NewMissingValueException(name: "actions")
+                : source.Actions ?? [];
+
+            return [.. actions.Select(i => NewStep(instance, session, action: i))];
+        }
+
+        // Sends the inputs of one action and remembers what they leave pressed.
+        private static void SendInputs(
+            ActionsRepository instance,
+            UiaSessionResponseModel session,
+            Input[] inputs
+        )
+        {
+            // Record the held keys of the session, so a later request can release them.
+            instance._inputDispatcher.Send(inputs, HeldInputs.GetOrCreateValue(session));
 
             // Give the application a moment to read the input before the next one, as between typed keys.
-            _inputDispatcher.Wait(InputDispatcher.HoldTime);
+            instance._inputDispatcher.Wait(InputDispatcher.HoldTimeMilliseconds);
         }
+
+        // Holds the checked values of one pointer move until its tick runs.
+        private sealed record PointerMove(UiaElementModel Element, bool IsRelative, int X, int Y);
+
+        // Holds what one action needs when its tick runs.
+        private sealed record StepContext(
+            ActionsRepository Repository,
+            UiaSessionResponseModel Session,
+            Dictionary<string, object> Action
+        );
     }
 }

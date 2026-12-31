@@ -24,7 +24,7 @@ namespace Uia.DriverServer.Domain
         /// </summary>
         /// <param name="session">The session model containing session details.</param>
         /// <param name="actionsModel">The actions model containing the actions to be sent.</param>
-        /// <exception cref="InvalidInputException">An action type or a key is not supported; no action is performed.</exception>
+        /// <exception cref="InvalidInputException">A value is missing or not supported; no action is performed.</exception>
         /// <exception cref="NativeInputException">Windows did not accept every input; the keys already pressed stay held.</exception>
         /// <remarks>
         /// The input sources run together, one tick at a time, as the W3C WebDriver specification defines. A key that

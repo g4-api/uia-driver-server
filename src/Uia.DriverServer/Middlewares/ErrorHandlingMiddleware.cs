@@ -132,7 +132,7 @@ namespace Uia.DriverServer.Middlewares
                     _uiaDomain,
                     session,
                     _jsonOptions
-                );
+                ).ConfigureAwait(false);
 
                 // Stop here when the client already has its answer
                 if (isInvalid)
@@ -191,9 +191,9 @@ namespace Uia.DriverServer.Middlewares
         // Handles exceptions and returns an appropriate JSON response.
         private static Task HandleExceptionAsync(HttpContext context, Exception exception, JsonSerializerOptions jsonOptions)
         {
-            // Get the base exception to capture the root cause of the exception; a native input failure already
-            // describes the complete outcome, including keys that are still pressed
-            var baseException = exception is NativeInputException
+            // Get the base exception to capture the root cause of the exception; the driver's own exceptions already
+            // describe the complete outcome, such as the wrong value or the keys that are still pressed
+            var baseException = exception is InvalidInputException or NativeInputException
                 ? exception
                 : exception.GetBaseException();
 

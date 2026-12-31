@@ -82,16 +82,17 @@ namespace Uia.DriverServer.Domain
         /// <param name="textData">The <see cref="TextInputModel"/> containing the text to convert to scan codes and the associated options.</param>
         /// <returns>Returns an integer status code (204 indicates success).</returns>
         /// <exception cref="InvalidInputException">A character or an option is not supported; no key is pressed.</exception>
-        /// <exception cref="NativeInputException">Windows did not accept every input; the pressed keys are released.</exception>
+        /// <exception cref="NativeInputException">Windows did not switch the layout, or did not accept every input.</exception>
         int SendUser32Keys(CUIAutomation8 automation, TextInputModel textData);
 
         /// <summary>
         /// Sends User32 key scan codes based on the provided input model.
         /// </summary>
+        /// <param name="automation">The <see cref="CUIAutomation8"/> instance used for automation operations.</param>
         /// <param name="keyScansData">The <see cref="ScanCodesInputModel"/> containing the scan codes and options such as keyboard layout, delay, and sticky keys flag.</param>
         /// <returns>Returns an integer status code (204 indicates success).</returns>
         /// <exception cref="InvalidInputException">A key or an option is not supported; no key is pressed.</exception>
-        /// <exception cref="NativeInputException">Windows did not accept every input; the pressed keys are released.</exception>
+        /// <exception cref="NativeInputException">Windows did not switch the layout, or did not accept every input.</exception>
         int SendUser32Keys(CUIAutomation8 automation, ScanCodesInputModel keyScansData);
 
         /// <summary>

@@ -7,7 +7,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
-using System.Threading;
 
 using Uia.DriverServer.Extensions;
 using Uia.DriverServer.Marshals;
@@ -29,19 +28,6 @@ namespace Uia.DriverServer.Domain
         InputDispatcher inputDispatcher
     ) : ISessionsRepository
     {
-        /// <summary>
-        /// Initializes a new instance of the <see cref="SessionsRepository"/> class that controls the real keyboard.
-        /// </summary>
-        /// <param name="sessions">The dictionary of UI Automation sessions.</param>
-        /// <param name="logger">The logger instance for logging information.</param>
-        public SessionsRepository(
-            IDictionary<string,
-            UiaSessionResponseModel> sessions,
-            ILogger<SessionsRepository> logger
-        )
-            : this(sessions, logger, InputDispatcher.Default)
-        { }
-
         // Sends the keyboard input; tests replace it, so they never press a key of the computer
         private readonly InputDispatcher _inputDispatcher = inputDispatcher;
 
@@ -54,6 +40,18 @@ namespace Uia.DriverServer.Domain
             PropertyNameCaseInsensitive = true,
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase
         };
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="SessionsRepository"/> class that controls the real keyboard.
+        /// </summary>
+        /// <param name="sessions">The dictionary of UI Automation sessions.</param>
+        /// <param name="logger">The logger instance for logging information.</param>
+        public SessionsRepository(
+            IDictionary<string, UiaSessionResponseModel> sessions,
+            ILogger<SessionsRepository> logger
+        )
+            : this(sessions, logger, InputDispatcher.Default)
+        { }
 
         /// <inheritdoc />
         public IDictionary<string, UiaSessionResponseModel> Sessions { get; } = sessions;
@@ -298,7 +296,7 @@ namespace Uia.DriverServer.Domain
             // Keep other requests out from the layout change until the last key is released.
             InputDispatcher.InvokeExclusive(() =>
             {
-                SwitchLayout(layout);
+                SwitchLayout(_inputDispatcher, layout);
 
                 // Hold the keys together for a shortcut, or press them one after another.
                 if (options.StickyKeys)
@@ -330,10 +328,10 @@ namespace Uia.DriverServer.Domain
 
             // Activates the layout. A window that gives no answer still gets the keys, because Windows cannot tell the
             // layout of a console window; a window known to use another language does not, because it types other letters.
-            void SwitchLayout(string layout)
+            static void SwitchLayout(InputDispatcher inputDispatcher, string layout)
             {
                 // Go on unless the window is known to use another language.
-                var (_, isMismatch) = _inputDispatcher.SwitchLayout(layout);
+                var (_, isMismatch) = inputDispatcher.SwitchLayout(layout);
                 if (!isMismatch)
                 {
                     return;

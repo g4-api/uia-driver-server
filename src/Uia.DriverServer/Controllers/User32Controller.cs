@@ -14,7 +14,6 @@ using System.Linq;
 
 using Uia.DriverServer.Domain;
 using Uia.DriverServer.Extensions;
-using Uia.DriverServer.Marshals;
 using Uia.DriverServer.Models;
 
 namespace Uia.DriverServer.Controllers
@@ -53,19 +52,33 @@ namespace Uia.DriverServer.Controllers
             Description = "Sets the current keyboard layout to the one specified in the request body.",
             Tags = ["User32"])]
         [SwaggerResponse(204, "Keyboard layout set successfully.")]
-        [SwaggerResponse(400, "Invalid request. The keyboard layout is not supported.")]
-        [SwaggerResponse(404, "Session not found. The session ID provided does not exist.")]
-        [SwaggerResponse(500, "The window in front did not switch to the keyboard layout.")]
+        [SwaggerResponse(
+            StatusCodes.Status400BadRequest,
+            Catalog.SetKeyboardLayout.Responses.BadRequest
+        )]
+        [SwaggerResponse(
+            StatusCodes.Status404NotFound,
+            Catalog.SetKeyboardLayout.Responses.NotFound
+        )]
+        [SwaggerResponse(
+            StatusCodes.Status500InternalServerError,
+            Catalog.SetKeyboardLayout.Responses.InternalServerError
+        )]
         public IActionResult SetKeyboardLayout(
             [SwaggerParameter(Description = "The unique identifier for the session.")] string session,
             [FromBody][SwaggerParameter(Description = "The keyboard layout model containing the layout identifier to be set.")] KeyboardLayoutModel layoutModel)
         {
+            // Stop at an unknown session first, because the layout belongs to the window in front, not to the session.
+            var sessionModel = _domain.SessionsRepository.GetSession(session).Session;
+
+            if (sessionModel == null)
+            {
+                return NotFound(WebDriverResponseModel.NewInvalidSessionResponse(session));
+            }
+
             // Switch the keyboard layout while no other request uses the keyboard, and keep the result.
             var isConfirmed = false;
-            InputDispatcher.InvokeExclusive(() =>
-            {
-                (isConfirmed, _) = InputDispatcher.Default.SwitchLayout(layoutModel.Layout);
-            });
+            InputDispatcher.InvokeExclusive(() => (isConfirmed, _) = InputDispatcher.Default.SwitchLayout(layoutModel.Layout));
 
             // Report a layout that did not become active, so the client does not type with the wrong one.
             if (!isConfirmed)
@@ -74,9 +87,8 @@ namespace Uia.DriverServer.Controllers
                 throw new NativeInputException(message);
             }
 
-            // Remember the layout for W3C keyboard actions, which name none; an unknown session is answered later.
-            var sessionModel = _domain.SessionsRepository.GetSession(session).Session;
-            sessionModel?.KeyboardLayout = layoutModel.Layout;
+            // Remember the layout for W3C keyboard actions, which name none.
+            sessionModel.KeyboardLayout = layoutModel.Layout;
 
             // Return a 204 No Content response indicating the keyboard layout was successfully set.
             return NoContent();
@@ -201,15 +213,12 @@ namespace Uia.DriverServer.Controllers
             Summary = "Sends keystrokes to the specified session.",
             Description = "Performs a send keys action in the session identified by the given session ID with the provided keystrokes.",
             Tags = ["User32"])]
-        [SwaggerResponse(204, "Keystrokes sent successfully.")]
-        [SwaggerResponse(
-            400,
-            "Invalid request. The 'text' key is missing, or a character, the delay, or the keyboard layout is not supported. No key was pressed."
-        )]
+        [SwaggerResponse(StatusCodes.Status204NoContent, Catalog.SendKeys.Responses.NoContent)]
+        [SwaggerResponse(StatusCodes.Status400BadRequest, Catalog.SendKeys.Responses.BadRequest)]
         [SwaggerResponse(404, "Session not found. The session ID provided does not exist.")]
         [SwaggerResponse(
-            500,
-            "Windows did not accept every keystroke, or the window in front did not switch to the keyboard layout. The pressed keys were released."
+            StatusCodes.Status500InternalServerError,
+            Catalog.SendKeys.Responses.InternalServerError
         )]
         public IActionResult SendKeys(
             [SwaggerParameter(Description = "The unique identifier for the session.")] string session,
@@ -234,19 +243,19 @@ namespace Uia.DriverServer.Controllers
             Summary = "Sends key scan codes to the specified session.",
             Description = "Performs a send key scan codes action in the session identified by the given session ID with the provided key scan codes.",
             Tags = ["User32"])]
-        [SwaggerResponse(204, "Key scan codes sent successfully.")]
+        [SwaggerResponse(StatusCodes.Status204NoContent, Catalog.SendKeyScans.Responses.NoContent)]
         [SwaggerResponse(
-            400,
-            "Invalid request. The 'scanCodes' key is missing, or a key name, the delay, or the keyboard layout is not supported. No key was pressed."
+            StatusCodes.Status400BadRequest,
+            Catalog.SendKeyScans.Responses.BadRequest
         )]
         [SwaggerResponse(404, "Session not found. The session ID provided does not exist.")]
         [SwaggerResponse(
-            500,
-            "Windows did not accept every key, or the window in front did not switch to the keyboard layout. The pressed keys were released."
+            StatusCodes.Status500InternalServerError,
+            Catalog.SendKeyScans.Responses.InternalServerError
         )]
         public IActionResult SendKeyScans(
             [SwaggerParameter(Description = "The unique identifier for the session.")] string session,
-            [SwaggerRequestBody(Description = "The data containing the keys to send, including the 'scanCodes' key with the key names.")] ScanCodesInputModel keyScansData
+            [SwaggerRequestBody(Description = Catalog.SendKeyScans.Parameters.KeyScansData)] ScanCodesInputModel keyScansData
         )
         {
             // Get the session model using the domain's session repository
@@ -270,8 +279,8 @@ namespace Uia.DriverServer.Controllers
             Tags = ["User32"])]
         [SwaggerResponse(200, "Modified key sent successfully.")]
         [SwaggerResponse(
-            400,
-            "Invalid request. The 'modifier' or 'key' property is missing or names an unknown key. No key was pressed."
+            StatusCodes.Status400BadRequest,
+            Catalog.SendModifiedKey.Responses.BadRequest
         )]
         [SwaggerResponse(404, "Session not found. The session ID provided does not exist.")]
         [SwaggerResponse(500, "Internal server error. An error occurred while attempting to send the modified key.")]
@@ -547,5 +556,78 @@ namespace Uia.DriverServer.Controllers
                 StatusCode = StatusCodes.Status200OK
             };
         }
+
+        #region *** Nested Types ***
+        // Holds the published wording of this controller. Clients receive it through the OpenAPI document.
+        private static class Catalog
+        {
+            // Wording that several actions share, so one edit changes all of them.
+            private static class Common
+            {
+                public const string SessionNotFound = "Session not found. The session ID provided does not exist.";
+            }
+
+            // Wording of the SetKeyboardLayout action.
+            public static class SetKeyboardLayout
+            {
+                // Response wording, one constant for each status.
+                public static class Responses
+                {
+                    public const string BadRequest = "Invalid request. The keyboard layout is not supported.";
+                    public const string NotFound = Common.SessionNotFound;
+                    public const string InternalServerError = "The window in front did not switch to the keyboard " +
+                        "layout.";
+                }
+            }
+
+            // Wording of the SendKeys action.
+            public static class SendKeys
+            {
+                // Response wording, one constant for each status.
+                public static class Responses
+                {
+                    public const string NoContent = "Keystrokes sent successfully.";
+                    public const string BadRequest = "Invalid request. The 'text' key is missing, or a character, " +
+                        "the delay, or the keyboard layout is not supported. No key was pressed.";
+                    public const string InternalServerError = "Windows did not accept every keystroke, or the " +
+                        "window in front did not switch to the keyboard layout. The driver releases the pressed " +
+                        "keys, and the message says when it could not.";
+                }
+            }
+
+            // Wording of the SendKeyScans action.
+            public static class SendKeyScans
+            {
+                // Parameter wording, one constant for each parameter.
+                public static class Parameters
+                {
+                    public const string KeyScansData = "The data containing the keys to send, including the " +
+                        "'scanCodes' key with the key names.";
+                }
+
+                // Response wording, one constant for each status.
+                public static class Responses
+                {
+                    public const string NoContent = "Key scan codes sent successfully.";
+                    public const string BadRequest = "Invalid request. The 'scanCodes' key is missing, or a key " +
+                        "name, the delay, or the keyboard layout is not supported. No key was pressed.";
+                    public const string InternalServerError = "Windows did not accept every key, or the window in " +
+                        "front did not switch to the keyboard layout. The driver releases the pressed keys, and the " +
+                        "message says when it could not.";
+                }
+            }
+
+            // Wording of the SendModifiedKey action.
+            public static class SendModifiedKey
+            {
+                // Response wording, one constant for each status.
+                public static class Responses
+                {
+                    public const string BadRequest = "Invalid request. The 'modifier' or 'key' property is missing " +
+                        "or names an unknown key. No key was pressed.";
+                }
+            }
+        }
+        #endregion
     }
 }

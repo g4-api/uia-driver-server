@@ -31,7 +31,10 @@ public sealed class SendUser32KeysTests
         Assert.AreEqual(expected: 204, actual: statusCode);
         Assert.AreEqual(expected: "en-US", actual: keyboard.Layouts.Single());
         keyboard.AssertKeys("1E down", "1E up");
-        keyboard.AssertPauses(InputDispatcher.HoldTime, User32KeyboardInputOptions.DefaultDelay);
+        keyboard.AssertPauses(
+            InputDispatcher.HoldTimeMilliseconds,
+            User32KeyboardInputOptions.DefaultDelay
+        );
     }
 
     #region *** Data Set ***

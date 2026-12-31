@@ -1,7 +1,6 @@
 ﻿using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using System.Collections.Generic;
-using System.Linq;
 
 using Uia.DriverServer.Models;
 
@@ -36,6 +35,119 @@ public sealed class ActionsRepositoryTests
         keyboard.AssertKeys("2A up", "1D up");
     }
 
+    [TestMethod(DisplayName = "Verify that a W3C key uses the keyboard layout of its session.")]
+    public void SendActionsLayoutTest()
+    {
+        // Arrange: a session whose client set the Hebrew layout.
+        var keyboard = new FakeKeyboard();
+        var session = new UiaSessionResponseModel
+        {
+            KeyboardLayout = "he-IL"
+        };
+
+        // Act: press the letter Shin and the Up arrow.
+        new ActionsRepository(keyboard.Dispatcher).SendActions(
+            session,
+            NewActions(NewSource(NewKey("keyDown", "ש"), NewKey("keyDown", "\uE013")))
+        );
+
+        // Assert: the letter presses its Hebrew key, and the arrow carries the extended prefix.
+        keyboard.AssertKeys("1E down", "E0 48 down");
+    }
+
+    [TestMethod(DisplayName = "Verify that an actions request without actions is rejected.")]
+    public void SendActionsMissingActionsTest()
+    {
+        // Arrange: a request without its only field.
+        var repository = new ActionsRepository(new FakeKeyboard().Dispatcher);
+        var session = new UiaSessionResponseModel();
+
+        // Act: send the request.
+        var error = Assert.ThrowsExactly<InvalidInputException>(
+            () => repository.SendActions(session, actionsModel: new ActionsModel())
+        );
+
+        // Assert: the message names what is missing.
+        Assert.Contains(substring: "'actions'", value: error.Message);
+    }
+
+    [TestMethod(DisplayName = "Verify that an empty input source is rejected.")]
+    public void SendActionsNullSourceTest()
+    {
+        // Arrange: a request whose only source is null.
+        var repository = new ActionsRepository(new FakeKeyboard().Dispatcher);
+        var actions = NewActions([null]);
+
+        // Act and assert: the client gets a rejection instead of a server error.
+        Assert.ThrowsExactly<InvalidInputException>(() => repository.SendActions(
+            session: new UiaSessionResponseModel(),
+            actions
+        ));
+    }
+
+    [TestMethod(DisplayName = "Verify that an unsupported action is rejected before any action runs.")]
+    public void SendActionsRejectedTest()
+    {
+        // Arrange: requests with a valid first key and one problem after it.
+        Dictionary<string, object>[] problems =
+        [
+            new() { ["type"] = "scroll" },
+            new() { ["value"] = "a" },
+            new() { ["type"] = "keyDown" },
+            new() { ["type"] = "pointerDown" },
+            new()
+            {
+                ["type"] = "pause",
+                ["duration"] = -1
+            },
+            NewKey("keyDown", "ArrowUp"),
+            new()
+            {
+                ["type"] = "pointerMove",
+                ["x"] = "abc"
+            },
+            new()
+            {
+                ["type"] = "pointerMove",
+                ["y"] = 1.5
+            },
+            new()
+            {
+                ["type"] = "pointerMove",
+                ["origin"] = "window"
+            },
+            new()
+            {
+                ["type"] = "pointerMove",
+                ["origin"] = "{}"
+            },
+            new()
+            {
+                ["type"] = "pointerMove",
+                ["origin"] = """{"element-6066-11e4-a52e-4f735466cecf":"unknown"}"""
+            },
+            null
+        ];
+
+        // Check each problem on a keyboard of its own.
+        foreach (var problem in problems)
+        {
+            var keyboard = new FakeKeyboard();
+            var repository = new ActionsRepository(keyboard.Dispatcher);
+            var session = new UiaSessionResponseModel();
+            var actions = NewActions(NewSource(NewKey("keyDown", "a"), problem));
+
+            // Act: send the request.
+            Assert.ThrowsExactly<InvalidInputException>(() => repository.SendActions(
+                session,
+                actions
+            ));
+
+            // Assert: the valid first key is not pressed either.
+            Assert.IsEmpty(keyboard.Calls);
+        }
+    }
+
     [TestMethod(DisplayName = "Verify that all sources run their actions of one tick before the next tick starts.")]
     public void SendActionsTicksTest()
     {
@@ -59,80 +171,7 @@ public sealed class ActionsRepositoryTests
         // Assert: "c" of the second source comes between "b" and its release, and the pause delays both sources once.
         keyboard.AssertKeys("1E down", "30 down", "2E down", "30 up");
         Assert.AreEqual(expected: 300, actual: keyboard.Pauses[1]);
-        Assert.AreEqual(expected: 1, actual: keyboard.Pauses.Count(i => i == 300));
-    }
-
-    [TestMethod(DisplayName = "Verify that a W3C key uses the keyboard layout of its session.")]
-    public void SendActionsLayoutTest()
-    {
-        // Arrange: a session whose client set the Hebrew layout.
-        var keyboard = new FakeKeyboard();
-        var session = new UiaSessionResponseModel
-        {
-            KeyboardLayout = "he-IL"
-        };
-
-        // Act: press the letter Shin and the Up arrow.
-        new ActionsRepository(keyboard.Dispatcher).SendActions(
-            session,
-            NewActions(NewSource(NewKey("keyDown", "ש"), NewKey("keyDown", "\uE013")))
-        );
-
-        // Assert: the letter presses its Hebrew key, and the arrow carries the extended prefix.
-        keyboard.AssertKeys("1E down", "E0 48 down");
-    }
-
-    [TestMethod(DisplayName = "Verify that an unsupported action is rejected before any action runs.")]
-    public void SendActionsRejectedTest()
-    {
-        // Arrange: requests with a valid first key and one problem after it.
-        Dictionary<string, object>[] problems =
-        [
-            new() { ["type"] = "scroll" },
-            new() { ["value"] = "a" },
-            new() { ["type"] = "keyDown" },
-            new() { ["type"] = "pointerDown" },
-            new()
-            {
-                ["type"] = "pause",
-                ["duration"] = -1
-            },
-            NewKey("keyDown", "ArrowUp")
-        ];
-
-        // Check each problem on a keyboard of its own.
-        foreach (var problem in problems)
-        {
-            var keyboard = new FakeKeyboard();
-            var repository = new ActionsRepository(keyboard.Dispatcher);
-            var session = new UiaSessionResponseModel();
-            var actions = NewActions(NewSource(NewKey("keyDown", "a"), problem));
-
-            // Act: send the request.
-            Assert.ThrowsExactly<InvalidInputException>(() => repository.SendActions(
-                session,
-                actions
-            ));
-
-            // Assert: the valid first key is not pressed either.
-            Assert.IsEmpty(keyboard.Calls);
-        }
-    }
-
-    [TestMethod(DisplayName = "Verify that an actions request without actions is rejected.")]
-    public void SendActionsMissingActionsTest()
-    {
-        // Arrange: a request without its only field.
-        var repository = new ActionsRepository();
-        var session = new UiaSessionResponseModel();
-
-        // Act: send the request.
-        var error = Assert.ThrowsExactly<InvalidInputException>(
-            () => repository.SendActions(session, actionsModel: new ActionsModel())
-        );
-
-        // Assert: the message names what is missing.
-        Assert.Contains(substring: "'actions'", value: error.Message);
+        Assert.ContainsSingle(predicate: i => i == 300, collection: keyboard.Pauses);
     }
 
     // Creates an actions request from its input sources.
