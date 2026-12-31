@@ -19,9 +19,12 @@ namespace Uia.DriverServer.Extensions;
 /// </remarks>
 public static class KeyResolver
 {
+    #region *** Constants    ***
     // The length of a W3C key token written as escaped text, such as \uE013, which some clients send.
     private const int EscapedTokenLength = 6;
+    #endregion
 
+    #region *** Methods      ***
     /// <summary>
     /// Verifies that the driver has a key map for a keyboard layout.
     /// </summary>
@@ -53,6 +56,7 @@ public static class KeyResolver
         // A character without a key goes to Windows as text, which works in every supported layout.
         if (key != null && CodeMaps.UnicodeCharacters.Contains(key))
         {
+            // The text does not depend on the layout, but a wrong layout name is still an error of the request.
             AssertLayout(layout);
 
             return new KeyStroke(
@@ -94,6 +98,7 @@ public static class KeyResolver
     /// <exception cref="InvalidInputException">The layout or the key is not supported.</exception>
     public static KeyStroke NewKeyStroke(string key, string layout)
     {
+        // Reject an unknown layout first, because it has no key map to search.
         AssertLayout(layout);
 
         // Read a W3C key token by its key name, so both spellings resolve through the same maps.
@@ -151,44 +156,7 @@ public static class KeyResolver
         return CodeMaps.WebDriverKeys.GetValueOrDefault(token, defaultValue: key);
     }
 
-    // Creates one keyboard input that identifies the key by its scan code.
-    private static Input NewScanCodeInput(ushort scanCode, bool isExtended, bool isPress)
-    {
-        // Combine the direction with the extended flag, which tells an arrow key from a keypad digit.
-        var direction = isPress
-            ? KeyEvent.KeyDown
-            : KeyEvent.KeyUp;
-        var extension = isExtended
-            ? KeyEvent.ExtendedKey
-            : KeyEvent.KeyDown;
-        var keyEvent = KeyEvent.Scancode | direction | extension;
-
-        return NewKeyboardInput(virtualKey: 0, scanCode, keyEvent);
-    }
-
-    // Creates one keyboard input that carries a character instead of a key.
-    private static Input NewUnicodeInput(char character, bool isPress)
-    {
-        var direction = isPress
-            ? KeyEvent.KeyDown
-            : KeyEvent.KeyUp;
-
-        var keyEvent = KeyEvent.Unicode | direction;
-
-        return NewKeyboardInput(virtualKey: 0, scanCode: character, keyEvent);
-    }
-
-    // Creates one keyboard input that identifies the key by its virtual key.
-    private static Input NewVirtualKeyInput(ushort virtualKey, bool isPress)
-    {
-        var keyEvent = isPress
-            ? KeyEvent.KeyDown
-            : KeyEvent.KeyUp;
-
-        return NewKeyboardInput(virtualKey, scanCode: 0, keyEvent);
-    }
-
-    // Creates the native structure both kinds of keyboard input share.
+    // Creates the native structure all kinds of keyboard input share.
     private static Input NewKeyboardInput(
         ushort virtualKey,
         ushort scanCode,
@@ -207,4 +175,43 @@ public static class KeyResolver
             }
         }
     };
+
+    // Creates one keyboard input that identifies the key by its scan code.
+    private static Input NewScanCodeInput(ushort scanCode, bool isExtended, bool isPress)
+    {
+        // Combine the direction with the extended flag, which tells an arrow key from a keypad digit.
+        var direction = isPress
+            ? KeyEvent.KeyDown
+            : KeyEvent.KeyUp;
+        var extension = isExtended
+            ? KeyEvent.ExtendedKey
+            : KeyEvent.KeyDown;
+        var keyEvent = KeyEvent.Scancode | direction | extension;
+
+        return NewKeyboardInput(virtualKey: 0, scanCode, keyEvent);
+    }
+
+    // Creates one keyboard input that carries a character instead of a key.
+    private static Input NewUnicodeInput(char character, bool isPress)
+    {
+        // Send the character itself, so no keyboard layout has to contain it.
+        var direction = isPress
+            ? KeyEvent.KeyDown
+            : KeyEvent.KeyUp;
+        var keyEvent = KeyEvent.Unicode | direction;
+
+        return NewKeyboardInput(virtualKey: 0, scanCode: character, keyEvent);
+    }
+
+    // Creates one keyboard input that identifies the key by its virtual key.
+    private static Input NewVirtualKeyInput(ushort virtualKey, bool isPress)
+    {
+        // Leave the scan code empty, so Windows takes the key from its virtual key.
+        var keyEvent = isPress
+            ? KeyEvent.KeyDown
+            : KeyEvent.KeyUp;
+
+        return NewKeyboardInput(virtualKey, scanCode: 0, keyEvent);
+    }
+    #endregion
 }

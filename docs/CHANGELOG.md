@@ -4,6 +4,23 @@ All notable changes to the UI Automation (UIA) Driver Server are listed here. Th
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each version heading matches a GitHub release tag
 without its `v` prefix.
 
+## Unreleased
+
+### Added
+
+- W3C actions accept the key tokens from `\uE054` to `\uE05D`, the navigation keys of the keypad.
+
+### Changed
+
+- `POST session/{session}/user32/layouts` and `POST session/{session}/actions` answer 404 for an unknown session before
+  they change the keyboard layout or move the mouse.
+
+### Fixed
+
+- An empty entry in an actions request is answered with 400 instead of 500.
+- A `pointerMove` with a wrong coordinate, origin or element is rejected with 400 before any action runs. It used to
+  fail with 500 in the middle of the request and could leave keys pressed.
+
 ## 2026.12.30.52
 
 ### Added

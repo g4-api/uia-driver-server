@@ -16,20 +16,23 @@ namespace Uia.DriverServer.Domain.UnitTests;
 [TestCategory("UnitTest")]
 public sealed class InputDispatcherTests
 {
+    // Gets or sets the context of the running test, which stops the parallel requests when the run is canceled.
+    public TestContext TestContext { get; set; }
+
     [TestMethod(DisplayName = "Verify that two requests at the same time never mix their inputs.")]
-    public async Task InvokeExclusiveConcurrentTest()
+    public async Task InvokeExclusiveConcurrentTestAsync()
     {
         // Arrange: a log that several requests write to, with a pause in the middle that invites mixing.
         var log = new List<int>();
-        var requests = Enumerable.Range(start: 0, count: 4).Select(id => Task.Run(() =>
-        {
-            InputDispatcher.InvokeExclusive(() =>
+        var requests = Enumerable.Range(start: 0, count: 4).Select(id => Task.Run(
+            action: () => InputDispatcher.InvokeExclusive(() =>
             {
                 log.Add(id);
                 Thread.Sleep(20);
                 log.Add(id);
-            });
-        }));
+            }),
+            cancellationToken: TestContext.CancellationToken
+        ));
 
         // Act: run all requests together.
         await Task.WhenAll(requests);
@@ -52,7 +55,7 @@ public sealed class InputDispatcherTests
         // Assert: one call presses and one call releases, and only the short hold separates them.
         Assert.HasCount(expected: 2, collection: keyboard.Calls);
         keyboard.AssertKeys("1D down", "2A down", "E0 48 down", "E0 48 up", "2A up", "1D up");
-        keyboard.AssertPauses(InputDispatcher.HoldTime);
+        keyboard.AssertPauses(InputDispatcher.HoldTimeMilliseconds);
     }
 
     [TestMethod(DisplayName = "Verify that a shortcut with a delay pauses after every key press.")]
@@ -123,7 +126,10 @@ public sealed class InputDispatcherTests
 
         // Assert: each key is released before the next press, and only the short holds take time.
         keyboard.AssertKeys("1E down", "1E up", "30 down", "30 up");
-        keyboard.AssertPauses(InputDispatcher.HoldTime, InputDispatcher.HoldTime);
+        keyboard.AssertPauses(
+            InputDispatcher.HoldTimeMilliseconds,
+            InputDispatcher.HoldTimeMilliseconds
+        );
     }
 
     [TestMethod(DisplayName = "Verify that inputs Windows accepts partly are completed without pressing a key twice.")]

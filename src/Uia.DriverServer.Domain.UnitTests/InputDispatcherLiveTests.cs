@@ -108,6 +108,8 @@ public sealed class InputDispatcherLiveTests
         {
             // Act: press the key; it stays down after the request, as the W3C specification defines.
             repository.SendActions(session, actions);
+
+            // Assert: Windows sees the key as pressed after the request ended.
             Assert.IsTrue(TestDown(LeftShift));
         }
         finally
@@ -130,7 +132,8 @@ public sealed class InputDispatcherLiveTests
         Assert.IsFalse(TestDown(RightShift));
     }
 
-    // Reads the current state of a key from Windows.
+    // Reads the current state of a key from Windows. DllImport stays, as in User32, because the source generator of
+    // LibraryImport needs unsafe blocks, which this project does not allow.
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
 

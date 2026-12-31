@@ -338,8 +338,8 @@ namespace Uia.DriverServer.Extensions
         /// Gets the virtual keys of the key names that have no single scan code.
         /// </summary>
         /// <remarks>
-        /// Pause sends a sequence with the 0xE1 prefix, which a scan-code input cannot express. The other keys exist
-        /// only on old keyboards. See https://learn.microsoft.com/windows/win32/inputdev/virtual-key-codes.
+        /// Pause sends a sequence with the 0xE1 prefix, which a scan-code input cannot express. The other keys have
+        /// no scan code of their own. See https://learn.microsoft.com/windows/win32/inputdev/virtual-key-codes.
         /// </remarks>
         public static Dictionary<string, ushort> VirtualKeys => new(StringComparer.OrdinalIgnoreCase)
         {
@@ -355,7 +355,8 @@ namespace Uia.DriverServer.Extensions
         /// </summary>
         /// <remarks>
         /// The tokens are listed at https://www.w3.org/TR/webdriver/#keyboard-actions. The Null token is left out,
-        /// because it names no key.
+        /// because it names no key. The tokens from <c>\uE054</c> name the navigation keys of the keypad and press the
+        /// main navigation keys, because a keypad key types a digit while Num Lock is on.
         /// </remarks>
         public static Dictionary<string, string> WebDriverKeys => new()
         {
@@ -417,7 +418,17 @@ namespace Uia.DriverServer.Extensions
             ["\uE050"] = "RShift",
             ["\uE051"] = "RCtrl",
             ["\uE052"] = "RAlt",
-            ["\uE053"] = "RWin"
+            ["\uE053"] = "RWin",
+            ["\uE054"] = "PgUp",
+            ["\uE055"] = "PgDn",
+            ["\uE056"] = "End",
+            ["\uE057"] = "Home",
+            ["\uE058"] = "Left",
+            ["\uE059"] = "Up",
+            ["\uE05A"] = "Right",
+            ["\uE05B"] = "Down",
+            ["\uE05C"] = "Ins",
+            ["\uE05D"] = "Del"
         };
 
         // TODO: Add more keyboard layout scan code maps here. Modified keys behavior is different for each layout especially for right-to-left languages.

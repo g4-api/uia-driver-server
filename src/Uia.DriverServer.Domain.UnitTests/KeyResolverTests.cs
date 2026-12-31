@@ -13,7 +13,8 @@ namespace Uia.DriverServer.Domain.UnitTests;
 [TestCategory("UnitTest")]
 public sealed class KeyResolverTests
 {
-    [TestMethod(DisplayName = "Verify that every W3C key token names a key the driver can press in every layout.")]
+    [TestMethod(DisplayName = "Verify that every W3C key token except Null names a key the driver can press in " +
+        "every layout.")]
     public void NewKeyStrokeAllTokensTest()
     {
         // Act: resolve every token in every layout; an unknown name throws and fails the test.
@@ -72,6 +73,27 @@ public sealed class KeyResolverTests
     [DataRow("\uE00B", "VK 13")]
     [DataRow("\uE013", "E0 48")]
     [DataRow("\uE01A", "52")]
+    [DataRow("\uE01B", "4F")]
+    [DataRow("\uE01C", "50")]
+    [DataRow("\uE01D", "51")]
+    [DataRow("\uE01E", "4B")]
+    [DataRow("\uE01F", "4C")]
+    [DataRow("\uE020", "4D")]
+    [DataRow("\uE021", "47")]
+    [DataRow("\uE022", "48")]
+    [DataRow("\uE023", "49")]
+    [DataRow("\uE028", "53")]
+    [DataRow("\uE03D", "E0 5B")]
+    [DataRow("\uE054", "E0 49")]
+    [DataRow("\uE055", "E0 51")]
+    [DataRow("\uE056", "E0 4F")]
+    [DataRow("\uE057", "E0 47")]
+    [DataRow("\uE058", "E0 4B")]
+    [DataRow("\uE059", "E0 48")]
+    [DataRow("\uE05A", "E0 4D")]
+    [DataRow("\uE05B", "E0 50")]
+    [DataRow("\uE05C", "E0 52")]
+    [DataRow("\uE05D", "E0 53")]
     [DataRow("\\uE013", "E0 48")]
     [DataRow("\\uE01A", "52")]
     #endregion
@@ -130,7 +152,8 @@ public sealed class KeyResolverTests
     [DataRow("")]
     [DataRow(null)]
     #endregion
-    [TestMethod(DisplayName = "Verify that an unsupported layout is rejected and the message lists the supported ones.")]
+    [TestMethod(DisplayName = "Verify that an unsupported layout is rejected and the message lists the supported " +
+        "ones.")]
     public void NewKeyStrokeUnknownLayoutTest(string layout)
     {
         // Act: resolve a known key and a shifted character in a layout the driver does not have.

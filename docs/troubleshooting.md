@@ -16,9 +16,9 @@ Back to the README.
 
 **Check:** Call `GET /status` and read the `sessions` list in the answer.
 
-**Fix:** Create a new session with `POST /session`. A `DELETE` request skips the session check, so it never gets this error.
+**Fix:** Create a new session with `POST /session`.
 
-**Source:** `Uia.DriverServer.Models/WebDriverResponseModel.cs:181`, `Uia.DriverServer/Middlewares/ErrorHandlingMiddleware.cs:85, 201-217`
+**Source:** `Uia.DriverServer.Models/WebDriverResponseModel.cs:181`, `Uia.DriverServer/Middlewares/ErrorHandlingMiddleware.cs:85, 230-260`
 
 ### Current sessions stack is full, the maximum allowed sessions number is 1
 
@@ -28,7 +28,7 @@ Back to the README.
 
 **Fix:** Delete the old session with `DELETE /session/{id}` before you create the next one. Deleting also kills the application process tree of that session.
 
-**Source:** `Uia.DriverServer/Controllers/SessionsController.cs:182-186`, `Uia.DriverServer.Domain/SessionsRepository.cs:42-73`
+**Source:** `Uia.DriverServer/Controllers/SessionsController.cs:182-186`, `Uia.DriverServer.Domain/SessionsRepository.cs:60-98`
 
 ### Session creation answers HTTP 500 with no body
 
@@ -38,7 +38,7 @@ Back to the README.
 
 **Fix:** Use a full path to the executable. For a process that is already running, set `mount` to `true` and make sure the process name is contained in `app`. Start the application yourself first if it needs a long start up.
 
-**Source:** `Uia.DriverServer.Domain/SessionsRepository.cs:417-439`, `Uia.DriverServer.Domain/SessionsRepository.cs:227`
+**Source:** `Uia.DriverServer.Domain/SessionsRepository.cs:432-454`, `Uia.DriverServer.Domain/SessionsRepository.cs:252`
 
 ## Element errors
 
@@ -60,7 +60,7 @@ Back to the README.
 
 **Fix:** Correct the locator. If the same locator works on the `Legacy` engine, see [What changes for existing locators](locators.md#what-changes-for-existing-locators).
 
-**Source:** `Uia.DriverServer.Domain/Xpath3Engine.cs:63-109`, `Uia.DriverServer.Models/WebDriverResponseModel.cs:82-86`
+**Source:** `Uia.DriverServer.Domain/Xpath3Engine.cs:65-111`, `Uia.DriverServer.Models/WebDriverResponseModel.cs:82-86`
 
 ### The XPath engine 'NAME' is not supported
 
@@ -70,7 +70,7 @@ Back to the README.
 
 **Fix:** Use one of the two names. Letter case does not matter.
 
-**Source:** `Uia.DriverServer.Domain/SessionsRepository.cs:193-207`, `Uia.DriverServer/Program.cs:65-88`
+**Source:** `Uia.DriverServer.Domain/SessionsRepository.cs:211-225`, `Uia.DriverServer/Program.cs:65-88`
 
 ### stale element reference
 
@@ -90,7 +90,7 @@ Back to the README.
 
 **Fix:** Create the session again and find the element again.
 
-**Source:** `Uia.DriverServer/Controllers/User32Controller.cs:171`, `Uia.DriverServer/Controllers/User32Controller.cs:434`
+**Source:** `Uia.DriverServer/Controllers/User32Controller.cs:197`, `Uia.DriverServer/Controllers/User32Controller.cs:473`
 
 ### The locator answers HTTP 400 with no body
 
@@ -152,7 +152,7 @@ Back to the README.
 
 **Fix:** Run the operation on a session that was started for an application window.
 
-**Source:** `Uia.DriverServer.Domain/SessionsRepository.cs:355-358`
+**Source:** `Uia.DriverServer.Domain/SessionsRepository.cs:370-374`
 
 ## Input errors
 
@@ -174,7 +174,7 @@ Back to the README.
 
 **Fix:** Correct the field that the original body names.
 
-**Source:** `Uia.DriverServer/Middlewares/ErrorHandlingMiddleware.cs:101-108`, `Uia.DriverServer/Middlewares/ErrorHandlingMiddleware.cs:153-154`
+**Source:** `Uia.DriverServer/Middlewares/ErrorHandlingMiddleware.cs:101-108`, `Uia.DriverServer/Middlewares/ErrorHandlingMiddleware.cs:171-172`
 
 ### Invalid alignment value. Allowed values: TopLeft, MiddleLeft, BottomLeft, TopCenter, MiddleCenter, BottomCenter, TopRight, MiddleRight, BottomRight
 
@@ -194,7 +194,7 @@ Back to the README.
 
 **Fix:** Use a mouse action that the user32 routes list.
 
-**Source:** `Uia.DriverServer.Marshals/User32.cs:402`
+**Source:** `Uia.DriverServer.Marshals/User32.cs:440`
 
 ### Failed to get cursor position
 
@@ -204,7 +204,7 @@ Back to the README.
 
 **Fix:** Run the server in the interactive desktop session of a signed-in user.
 
-**Source:** `Uia.DriverServer.Marshals/User32.cs:357`
+**Source:** `Uia.DriverServer.Marshals/User32.cs:395`
 
 ### Failed to set cursor position
 
@@ -214,7 +214,79 @@ Back to the README.
 
 **Fix:** Same as the previous card.
 
-**Source:** `Uia.DriverServer.Marshals/User32.cs:447`, `Uia.DriverServer.Marshals/User32.cs:463`
+**Source:** `Uia.DriverServer.Marshals/User32.cs:485`, `Uia.DriverServer.Marshals/User32.cs:501`
+
+## Keyboard errors
+
+### The key 'NAME' is not supported in the keyboard layout 'LAYOUT'
+
+**Cause:** The request holds a key name that the driver does not know, or a character that the layout cannot type, such as a line break. The answer is HTTP 400 with the error `invalid argument`. No key was pressed.
+
+**Check:** Look for the key name in the answer of `GET /scancodes` and in [Keyboard input](endpoints.md#keyboard-input). Compare the `keyboardLayout` of the request with the language of the text.
+
+**Fix:** Use a supported key name or the layout that has the character. For a new line, send the `Enter` key to `user32/inputs`.
+
+**Source:** `Uia.DriverServer.Extensions/KeyResolver.cs:119`
+
+### The keyboard layout 'NAME' is not supported
+
+**Cause:** The request names a layout for which the driver has no key map. The answer is HTTP 400. The message lists the supported layouts.
+
+**Check:** Read `keyboardLayout` in the request.
+
+**Fix:** Use `en-US` or `he-IL`.
+
+**Source:** `Uia.DriverServer.Extensions/KeyResolver.cs:43`
+
+### The delay 'NUMBER' is not supported
+
+**Cause:** The `delay` is below 0 or above 60000 milliseconds. The answer is HTTP 400. No key was pressed.
+
+**Check:** Read `delay` in the request.
+
+**Fix:** Use a value from 0 to 60000. `0` means no pause, and a request without a `delay` pauses 100 milliseconds.
+
+**Source:** `Uia.DriverServer.Domain/SessionsRepository.cs:324`
+
+### The window in front did not switch to the keyboard layout 'NAME'
+
+**Cause:** Windows did not activate the layout in the window in front, so its keys type other letters. The answer is HTTP 500. No key was sent. `POST user32/layouts` answers the same failure with "Windows did not confirm the keyboard layout".
+
+**Check:** Look at the language indicator of the taskbar while the window is in front.
+
+**Fix:** Add the language in the Windows language settings, bring the target window to the front and send the request again.
+
+**Source:** `Uia.DriverServer.Domain/SessionsRepository.cs:340`, `Uia.DriverServer/Controllers/User32Controller.cs:86`
+
+### Windows accepted N of M input events
+
+**Cause:** Windows refused a part of the keys or mouse events. The desktop can be locked, or another program can block input. The answer is HTTP 500. A keyboard request releases the keys it pressed. After an actions request, keys and buttons can stay pressed; release them with `DELETE session/{session}/actions`.
+
+**Check:** Check whether the desktop is locked, or whether the window in front runs as administrator while the driver does not.
+
+**Fix:** Unlock the desktop and run the driver in the session of the signed-in user, with the same rights as the target application.
+
+**Source:** `Uia.DriverServer.Extensions/InputDispatcher.cs:133`
+
+### The driver could not release every pressed key
+
+**Cause:** A keyboard request failed, and Windows also refused to release its keys. The first part of the message is the original failure. The answer is HTTP 500. A key such as `Ctrl` can still be held down.
+
+**Check:** Read the first part of the message for the cause.
+
+**Fix:** Remove the cause, then press and release `Ctrl`, `Alt`, `Shift` and the Windows key once.
+
+**Source:** `Uia.DriverServer.Extensions/InputDispatcher.cs:272`
+
+### An actions request answers HTTP 400
+
+**Cause:** `POST session/{session}/actions` holds an action the driver cannot run. The message is one of: "The action type 'NAME' is not supported", "The required value 'NAME' is missing from the actions request", "The pointer button 'VALUE' is not a number", "The pointer coordinate 'NAME' has the value 'VALUE'", "The pointer origin is not supported", "The element 'ID' of the pointer origin is not known in this session", "The pause duration 'VALUE' is not supported" or "The key 'NAME' is not supported in the keyboard layout 'LAYOUT'". No action ran.
+
+**Check:** Compare the action named in the message with the request body.
+
+**Fix:** Use `keyDown`, `keyUp`, `pause`, `pointerDown`, `pointerMove` or `pointerUp`, with every value the W3C format requires. For a key, see [the card of an unsupported key](#the-key-name-is-not-supported-in-the-keyboard-layout-layout).
+
+**Source:** `Uia.DriverServer.Domain/ActionsRepository.cs:288`, `Uia.DriverServer.Domain/ActionsRepository.cs:240`, `Uia.DriverServer.Domain/ActionsRepository.cs:112`, `Uia.DriverServer.Domain/ActionsRepository.cs:131`, `Uia.DriverServer.Domain/ActionsRepository.cs:165`, `Uia.DriverServer.Domain/ActionsRepository.cs:157`, `Uia.DriverServer.Domain/ActionsRepository.cs:150`, `Uia.DriverServer.Extensions/KeyResolver.cs:119`
 
 ## Script errors
 
@@ -238,4 +310,4 @@ Back to the README.
 
 **Fix:** Follow the card for that message. If none matches, report the stack trace.
 
-**Source:** `Uia.DriverServer/Middlewares/ErrorHandlingMiddleware.cs:123-126`, `Uia.DriverServer/Middlewares/ErrorHandlingMiddleware.cs:173-193`
+**Source:** `Uia.DriverServer/Middlewares/ErrorHandlingMiddleware.cs:126-144`, `Uia.DriverServer/Middlewares/ErrorHandlingMiddleware.cs:192-222`
